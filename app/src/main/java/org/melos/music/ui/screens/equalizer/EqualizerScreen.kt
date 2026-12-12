@@ -2,270 +2,195 @@ package org.melos.music.ui.screens.equalizer
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import org.melos.music.core.model.EqualizerBand
+import org.melos.music.core.media.EqualizerEngine
 import org.melos.music.core.model.EqualizerConfig
-import org.melos.music.ui.theme.HelveticaFontFamily
 import org.melos.music.ui.theme.MelosCyan
-import org.melos.music.ui.theme.MelosDarkSurfaceCard
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EqualizerScreen(
     config: EqualizerConfig,
     onToggleEnabled: (Boolean) -> Unit,
-    onBandGainChange: (Int, Int) -> Unit,
-    onBassBoostChange: (Int) -> Unit,
-    onVirtualizerChange: (Int) -> Unit,
-    onPresetSelect: (String) -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    onSelectPreset: (String) -> Unit,
+    onBandGainChanged: (Int, Int) -> Unit,
+    onBassBoostChanged: (Int) -> Unit,
+    onVirtualizerChanged: (Int) -> Unit,
+    onBack: () -> Unit
 ) {
-    val presets = listOf("Flat", "Bass Boost", "Treble", "Vocal", "Rock", "Classical", "Jazz")
+    val presets = EqualizerEngine.AVAILABLE_PRESETS
 
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
-        Column(
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Audio Equalizer") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    Switch(
+                        checked = config.isEnabled,
+                        onCheckedChange = onToggleEnabled,
+                        modifier = Modifier.padding(end = 12.dp)
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        }
+    ) { padding ->
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp)
+                .padding(padding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
+            item {
                 Text(
-                    text = "Parametric Equalizer",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontFamily = HelveticaFontFamily,
-                    color = MaterialTheme.colorScheme.onSurface
+                    text = "Presets",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
                 )
-
-                Switch(
-                    checked = config.isEnabled,
-                    onCheckedChange = onToggleEnabled,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MelosCyan,
-                        checkedTrackColor = MelosCyan.copy(alpha = 0.3f)
-                    )
-                )
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Presets
-            Text(
-                text = "PRESETS",
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = HelveticaFontFamily,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                presets.forEach { preset ->
-                    val isSelected = config.currentPresetName.equals(preset, ignoreCase = true)
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { onPresetSelect(preset) },
-                        label = {
-                            Text(
-                                text = preset,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontFamily = HelveticaFontFamily
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MelosCyan.copy(alpha = 0.2f),
-                            selectedLabelColor = MelosCyan
+                Spacer(Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(presets) { preset ->
+                        FilterChip(
+                            selected = config.currentPresetName.equals(preset, ignoreCase = true),
+                            onClick = { onSelectPreset(preset) },
+                            enabled = config.isEnabled,
+                            label = { Text(preset) }
                         )
-                    )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = if (config.bands.isEmpty()) {
+                                "Frequency Bands (Start playback to initialize audio session)"
+                            } else {
+                                "Frequency Bands (${config.bands.size}-Band)"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
 
-            // Equalizer Bands
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MelosDarkSurfaceCard)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "FREQUENCY BANDS (dB)",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = HelveticaFontFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    config.bands.forEach { band ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = band.displayFrequency,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = HelveticaFontFamily,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(0.25f)
-                            )
-
-                            Slider(
-                                value = band.gainMilliBels.toFloat(),
-                                onValueChange = { onBandGainChange(band.index, it.toInt()) },
-                                valueRange = band.minGainMilliBels.toFloat()..band.maxGainMilliBels.toFloat(),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = MelosCyan,
-                                    activeTrackColor = MelosCyan
-                                ),
-                                enabled = config.isEnabled,
-                                modifier = Modifier.weight(0.6f)
-                            )
-
-                            val dbFormatted = String.format("%.1f dB", band.gainDecibels)
-                            Text(
-                                text = dbFormatted,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = HelveticaFontFamily,
-                                color = if (band.gainMilliBels != 0) MelosCyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(0.2f)
-                            )
+                        config.bands.forEach { band ->
+                            val freqLabel = if (band.centerFrequencyHz >= 1000) {
+                                "${band.centerFrequencyHz / 1000} kHz"
+                            } else {
+                                "${band.centerFrequencyHz} Hz"
+                            }
+                            val dbVal = band.gainMilliBels / 100f
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(freqLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        text = "${if (dbVal >= 0) "+" else ""}${String.format("%.1f", dbVal)} dB",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MelosCyan
+                                    )
+                                }
+                                Slider(
+                                    value = band.gainMilliBels.toFloat(),
+                                    onValueChange = { onBandGainChanged(band.index, it.toInt()) },
+                                    valueRange = band.minGainMilliBels.toFloat()..band.maxGainMilliBels.toFloat(),
+                                    enabled = config.isEnabled,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = MelosCyan,
+                                        activeTrackColor = MelosCyan
+                                    )
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Audio Enhancements (Bass Boost & Virtualizer)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MelosDarkSurfaceCard)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "DSP ENHANCEMENTS",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = HelveticaFontFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Bass Boost
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = "Bass Boost",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = HelveticaFontFamily,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(0.3f)
-                        )
+                        Text("Hardware Effects", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Bass Boost")
+                            Text("${config.bassBoostStrength / 10}%", color = MelosCyan)
+                        }
                         Slider(
                             value = config.bassBoostStrength.toFloat(),
-                            onValueChange = { onBassBoostChange(it.toInt()) },
+                            onValueChange = { onBassBoostChanged(it.toInt()) },
                             valueRange = 0f..1000f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = MelosCyan,
-                                activeTrackColor = MelosCyan
-                            ),
-                            enabled = config.isEnabled,
-                            modifier = Modifier.weight(0.6f)
+                            enabled = config.isEnabled
                         )
-                        Text(
-                            text = "${config.bassBoostStrength / 10}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = HelveticaFontFamily,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(0.15f)
-                        )
-                    }
 
-                    // Virtualizer
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Virtualizer",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = HelveticaFontFamily,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(0.3f)
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Surround Virtualizer")
+                            Text("${config.virtualizerStrength / 10}%", color = MelosCyan)
+                        }
                         Slider(
                             value = config.virtualizerStrength.toFloat(),
-                            onValueChange = { onVirtualizerChange(it.toInt()) },
+                            onValueChange = { onVirtualizerChanged(it.toInt()) },
                             valueRange = 0f..1000f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = MelosCyan,
-                                activeTrackColor = MelosCyan
-                            ),
-                            enabled = config.isEnabled,
-                            modifier = Modifier.weight(0.6f)
-                        )
-                        Text(
-                            text = "${config.virtualizerStrength / 10}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = HelveticaFontFamily,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(0.15f)
+                            enabled = config.isEnabled
                         )
                     }
                 }

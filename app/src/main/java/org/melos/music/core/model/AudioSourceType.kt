@@ -5,7 +5,8 @@ enum class AudioSourceType {
     PUBLIC_DOMAIN,
     CREATIVE_COMMONS,
     INTERNET_RADIO,
-    DOWNLOADED;
+    DOWNLOADED,
+    ONLINE_STREAM;
 
     val displayName: String
         get() = when (this) {
@@ -14,5 +15,6 @@ enum class AudioSourceType {
             CREATIVE_COMMONS -> "Creative Commons"
             INTERNET_RADIO -> "Internet Radio"
             DOWNLOADED -> "Downloaded"
+            ONLINE_STREAM -> "Online Stream"
         }
 }

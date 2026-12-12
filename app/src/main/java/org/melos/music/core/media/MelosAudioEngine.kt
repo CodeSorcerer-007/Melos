@@ -13,41 +13,110 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.melos.music.core.model.AudioQuality
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import org.melos.music.core.model.AudioQualityPreference
+import org.melos.music.core.model.AudioSourceType
 import org.melos.music.core.model.MelosPlaybackState
 import org.melos.music.core.model.RepeatMode
 import org.melos.music.core.model.Track
+import org.melos.music.core.online.InnerTubeClient
+import org.melos.music.core.online.TrackMetadataFormatter
+import org.melos.music.core.repository.MusicRepository
+import org.melos.music.core.repository.UserPreferencesRepository
+import org.melos.music.core.sponsorblock.SponsorBlockRepository
+import org.melos.music.core.stats.ListeningStatsRepository
+import java.io.IOException
 
 @OptIn(UnstableApi::class)
 class MelosAudioEngine(
     private val context: Context,
-    val equalizerEngine: EqualizerEngine
+    val equalizerEngine: EqualizerEngine,
+    private val innerTubeClient: InnerTubeClient? = null,
+    private val sponsorBlockRepository: SponsorBlockRepository? = null,
+    private val listeningStatsRepository: ListeningStatsRepository? = null,
+    private val musicRepository: MusicRepository? = null,
+    private val preferencesRepository: UserPreferencesRepository? = null,
+    private val okHttpClient: OkHttpClient = OkHttpClient()
 ) : Player.Listener {
 
-    private val scope = CoroutineScope(Dispatchers.Main + Job())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var progressTrackerJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var sponsorJob: Job? = null
+    private var autoPickRequestedForTrackId: String? = null
+
+    @Volatile
+    private var qualityPreference: AudioQualityPreference = AudioQualityPreference.HIGH
+    @Volatile
+    private var wrappedEnabled: Boolean = true
+    @Volatile
+    private var retriedTrackId: String? = null
+
+    // Listening stats session state
+    private var sessionTrack: Track? = null
+    private var sessionAccumulatedMs: Long = 0L
+    private var sessionLastTickMs: Long = 0L
+    private var sessionQualified: Boolean = false
+    private var pendingStatsSecondsRemainderMs: Long = 0L
+
+    // SponsorBlock guard
+    private var lastSkippedSegmentEndMs: Long = -1L
+
+    private val resolvingDataSourceFactory: DataSource.Factory by lazy {
+        val okHttpFactory = OkHttpDataSource.Factory(okHttpClient)
+        val upstreamFactory = DefaultDataSource.Factory(context, okHttpFactory)
+        ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
+            val uri = dataSpec.uri
+            if (uri.scheme == "melos" && uri.host == "yt") {
+                val videoId = uri.lastPathSegment ?: throw IOException("Missing online videoId")
+                val client = innerTubeClient ?: throw IOException("Online streaming client unavailable")
+                val resolved = runBlocking(Dispatchers.IO) {
+                    client.resolveStream(videoId, qualityPreference)
+                } ?: throw IOException("Unable to resolve audio stream for $videoId")
+
+                scope.launch {
+                    updateTrackQualityFromStream(videoId, resolved.codec, resolved.bitrateBps, resolved.sampleRateHz)
+                }
+
+                dataSpec.buildUpon()
+                    .setUri(Uri.parse(resolved.url))
+                    .setHttpRequestHeaders(resolved.clientHeaders)
+                    .build()
+            } else {
+                dataSpec
+            }
+        }
+    }
 
     val exoPlayer: ExoPlayer by lazy {
         ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingDataSourceFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                     .setUsage(C.USAGE_MEDIA)
                     .build(),
-                true // handleAudioFocus = true
+                true
             )
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build().apply {
@@ -79,12 +148,75 @@ class MelosAudioEngine(
                 updateDetectedQuality(format)
             }
         })
+
+        preferencesRepository?.let { repo ->
+            scope.launch {
+                repo.audioQualityPreference.collect { qualityPreference = it }
+            }
+            scope.launch {
+                repo.isSponsorBlockEnabled.collect { enabled ->
+                    _playbackState.update { it.copy(isSponsorBlockEnabled = enabled) }
+                }
+            }
+            scope.launch {
+                repo.isAutoPickEnabled.collect { enabled ->
+                    _playbackState.update { it.copy(isAutoPickEnabled = enabled) }
+                }
+            }
+            scope.launch {
+                repo.isWrappedEnabled.collect { wrappedEnabled = it }
+            }
+            scope.launch {
+                repo.isGaplessEnabled.collect { enabled ->
+                    exoPlayer.pauseAtEndOfMediaItems = !enabled
+                    _playbackState.update { it.copy(isGaplessEnabled = enabled) }
+                }
+            }
+            scope.launch {
+                repo.isCrossfadeEnabled.collect { enabled ->
+                    _playbackState.update { it.copy(isCrossfadeEnabled = enabled) }
+                }
+            }
+            scope.launch {
+                repo.crossfadeDurationSeconds.collect { sec ->
+                    _playbackState.update { it.copy(crossfadeDurationSeconds = sec) }
+                }
+            }
+            scope.launch {
+                repo.isReplayGainEnabled.collect { enabled ->
+                    equalizerEngine.setReplayGainActive(enabled)
+                    _playbackState.update { it.copy(isReplayGainEnabled = enabled) }
+                }
+            }
+        }
+    }
+
+    private fun updateTrackQualityFromStream(
+        videoId: String,
+        codec: String,
+        bitrateBps: Int,
+        sampleRateHz: Int
+    ) {
+        val current = _playbackState.value.currentTrack ?: return
+        if (current.externalId != videoId) return
+        val updatedQuality = current.audioQuality.copy(
+            format = codec,
+            bitrateBps = bitrateBps,
+            sampleRateHz = sampleRateHz
+        )
+        _playbackState.update { state ->
+            state.copy(currentTrack = state.currentTrack?.copy(audioQuality = updatedQuality))
+        }
     }
 
     private fun updateDetectedQuality(format: Format) {
         val currentTrack = _playbackState.value.currentTrack ?: return
         val sampleRate = if (format.sampleRate != Format.NO_VALUE) format.sampleRate else currentTrack.audioQuality.sampleRateHz
-        val bitDepth = if (format.pcmEncoding == C.ENCODING_PCM_24BIT) 24 else if (format.pcmEncoding == C.ENCODING_PCM_32BIT) 32 else 16
+        val bitDepth = when (format.pcmEncoding) {
+            C.ENCODING_PCM_24BIT -> 24
+            C.ENCODING_PCM_32BIT -> 32
+            else -> currentTrack.audioQuality.bitDepth
+        }
         val bitrate = if (format.bitrate != Format.NO_VALUE) format.bitrate else currentTrack.audioQuality.bitrateBps
         val isLossless = (sampleRate >= 44100 && format.sampleMimeType?.contains("flac") == true) || currentTrack.audioQuality.isLossless
         val isHiRes = sampleRate >= 48000 && bitDepth >= 24
@@ -105,20 +237,27 @@ class MelosAudioEngine(
     }
 
     fun playTrack(track: Track, queue: List<Track> = listOf(track)) {
-        originalQueue = queue
+        finishCurrentListeningSession()
+        retriedTrackId = null
+        autoPickRequestedForTrackId = null
+        lastSkippedSegmentEndMs = -1L
+
+        val baseQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
+        originalQueue = baseQueue
         currentQueue = if (_playbackState.value.isShuffleEnabled) {
-            val shuffled = queue.toMutableList()
-            shuffled.remove(track)
+            val shuffled = baseQueue.toMutableList()
+            shuffled.removeAll { it.id == track.id }
             shuffled.shuffle()
             shuffled.add(0, track)
             shuffled
         } else {
-            queue.toMutableList()
+            baseQueue.toMutableList()
         }
 
         currentIndex = currentQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
 
         val mediaItems = currentQueue.map { it.toMediaItem() }
+        exoPlayer.volume = 1.0f
         exoPlayer.setMediaItems(mediaItems, currentIndex, 0L)
         exoPlayer.prepare()
         exoPlayer.play()
@@ -128,10 +267,54 @@ class MelosAudioEngine(
                 currentTrack = track,
                 queue = currentQueue.toList(),
                 queueIndex = currentIndex,
-                isPlaying = true
+                isPlaying = true,
+                activeSponsorSegments = emptyList(),
+                lastSkippedSponsorLabel = null,
+                errorMessage = null
             )
         }
+        onTrackActivated(track)
         startProgressTracker()
+    }
+
+    fun addToQueue(track: Track) {
+        if (currentQueue.isEmpty()) {
+            playTrack(track)
+            return
+        }
+        originalQueue = originalQueue + track
+        currentQueue.add(track)
+        exoPlayer.addMediaItem(track.toMediaItem())
+        _playbackState.update { it.copy(queue = currentQueue.toList()) }
+    }
+
+    fun playNext(track: Track) {
+        if (currentQueue.isEmpty()) {
+            playTrack(track)
+            return
+        }
+        val insertIndex = (currentIndex + 1).coerceAtMost(currentQueue.size)
+        originalQueue = originalQueue + track
+        currentQueue.add(insertIndex, track)
+        exoPlayer.addMediaItem(insertIndex, track.toMediaItem())
+        _playbackState.update { it.copy(queue = currentQueue.toList()) }
+    }
+
+    fun removeFromQueue(index: Int) {
+        if (index !in currentQueue.indices || currentQueue.size <= 1) return
+        if (index == currentIndex) return
+        val removed = currentQueue.removeAt(index)
+        originalQueue = originalQueue.filterNot { it.id == removed.id }
+        exoPlayer.removeMediaItem(index)
+        if (index < currentIndex) currentIndex--
+        _playbackState.update {
+            it.copy(queue = currentQueue.toList(), queueIndex = currentIndex)
+        }
+    }
+
+    fun clearQueueKeepingCurrent() {
+        val current = _playbackState.value.currentTrack ?: return
+        playTrack(current, listOf(current))
     }
 
     fun play() {
@@ -139,6 +322,7 @@ class MelosAudioEngine(
     }
 
     fun pause() {
+        flushListeningSession()
         exoPlayer.pause()
     }
 
@@ -147,6 +331,7 @@ class MelosAudioEngine(
     }
 
     fun seekTo(positionMs: Long) {
+        lastSkippedSegmentEndMs = -1L
         exoPlayer.seekTo(positionMs)
         _playbackState.update { it.copy(currentPositionMs = positionMs) }
     }
@@ -174,7 +359,7 @@ class MelosAudioEngine(
         if (newShuffle) {
             val shuffled = originalQueue.toMutableList()
             if (currentTrack != null) {
-                shuffled.remove(currentTrack)
+                shuffled.removeAll { it.id == currentTrack.id }
                 shuffled.shuffle()
                 shuffled.add(0, currentTrack)
             } else {
@@ -208,16 +393,10 @@ class MelosAudioEngine(
             RepeatMode.ONE -> RepeatMode.OFF
         }
 
-        when (nextMode) {
-            RepeatMode.OFF -> {
-                exoPlayer.repeatMode = Player.REPEAT_MODE_OFF
-            }
-            RepeatMode.ALL -> {
-                exoPlayer.repeatMode = Player.REPEAT_MODE_ALL
-            }
-            RepeatMode.ONE -> {
-                exoPlayer.repeatMode = Player.REPEAT_MODE_ONE
-            }
+        exoPlayer.repeatMode = when (nextMode) {
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
         }
 
         _playbackState.update { it.copy(repeatMode = nextMode) }
@@ -269,24 +448,49 @@ class MelosAudioEngine(
         _playbackState.update { it.copy(sleepTimerRemainingSeconds = null) }
     }
 
-    // Player.Listener implementations
+    fun syncFavoriteStatus(trackId: String, isFavorite: Boolean) {
+        _playbackState.update { state ->
+            val updatedCurrent = if (state.currentTrack?.id == trackId) {
+                state.currentTrack.copy(isFavorite = isFavorite)
+            } else state.currentTrack
+            val updatedQueue = state.queue.map { if (it.id == trackId) it.copy(isFavorite = isFavorite) else it }
+            state.copy(currentTrack = updatedCurrent, queue = updatedQueue)
+        }
+    }
+
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         _playbackState.update { it.copy(isPlaying = isPlaying) }
-        if (isPlaying) startProgressTracker() else progressTrackerJob?.cancel()
+        if (isPlaying) {
+            if (sessionTrack != null) sessionLastTickMs = System.currentTimeMillis()
+            startProgressTracker()
+        } else {
+            flushListeningSession()
+            progressTrackerJob?.cancel()
+        }
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        finishCurrentListeningSession()
         val index = exoPlayer.currentMediaItemIndex
         currentIndex = index
         val track = currentQueue.getOrNull(index)
+        lastSkippedSegmentEndMs = -1L
+        autoPickRequestedForTrackId = null
+        exoPlayer.volume = 1.0f
 
         _playbackState.update {
             it.copy(
                 currentTrack = track,
                 queueIndex = index,
-                durationMs = exoPlayer.duration.coerceAtLeast(0L),
-                currentPositionMs = 0L
+                durationMs = exoPlayer.duration.coerceAtLeast(track?.durationMs ?: 0L),
+                currentPositionMs = 0L,
+                activeSponsorSegments = emptyList(),
+                lastSkippedSponsorLabel = null,
+                errorMessage = null
             )
+        }
+        if (track != null) {
+            onTrackActivated(track)
         }
     }
 
@@ -302,6 +506,7 @@ class MelosAudioEngine(
                 }
             }
             Player.STATE_ENDED -> {
+                finishCurrentListeningSession()
                 _playbackState.update { it.copy(isPlaying = false) }
             }
             Player.STATE_BUFFERING -> {
@@ -314,7 +519,20 @@ class MelosAudioEngine(
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        Log.e("MelosAudioEngine", "Player error: ${error.message}", error)
+        Log.e(TAG, "Player error: ${error.message}", error)
+        val current = _playbackState.value.currentTrack
+        val videoId = current?.externalId
+        if (current != null && !videoId.isNullOrBlank() && retriedTrackId != current.id) {
+            retriedTrackId = current.id
+            innerTubeClient?.invalidateStream(videoId)
+            val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            exoPlayer.setMediaItems(currentQueue.map { it.toMediaItem() }, currentIndex.coerceAtLeast(0), resumePos)
+            exoPlayer.prepare()
+            exoPlayer.play()
+            return
+        }
+
+        flushListeningSession()
         _playbackState.update {
             it.copy(
                 isPlaying = false,
@@ -323,20 +541,164 @@ class MelosAudioEngine(
         }
     }
 
+    private fun onTrackActivated(track: Track) {
+        startListeningSession(track)
+        loadSponsorSegments(track)
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                musicRepository?.insertOrUpdateTracks(listOf(track))
+                musicRepository?.recordPlay(track.id)
+                preferencesRepository?.saveLastPlayedState(track.id, 0L)
+            }
+        }
+    }
+
+    private fun loadSponsorSegments(track: Track) {
+        sponsorJob?.cancel()
+        val videoId = track.externalId
+        if (videoId.isNullOrBlank() || track.isLive || !_playbackState.value.isSponsorBlockEnabled) return
+        val repo = sponsorBlockRepository ?: return
+
+        sponsorJob = scope.launch {
+            val segments = repo.getSkipSegments(track.id, videoId)
+            if (_playbackState.value.currentTrack?.id == track.id) {
+                _playbackState.update { it.copy(activeSponsorSegments = segments) }
+            }
+        }
+    }
+
+    private fun startListeningSession(track: Track) {
+        if (!wrappedEnabled || track.sourceType == AudioSourceType.INTERNET_RADIO) {
+            sessionTrack = null
+            return
+        }
+        sessionTrack = track
+        sessionAccumulatedMs = 0L
+        sessionLastTickMs = System.currentTimeMillis()
+        sessionQualified = false
+        pendingStatsSecondsRemainderMs = 0L
+    }
+
+    private fun tickListeningSession(track: Track) {
+        if (!wrappedEnabled || sessionTrack?.id != track.id) return
+        val now = System.currentTimeMillis()
+        val delta = (now - sessionLastTickMs).coerceIn(0L, 2000L)
+        sessionLastTickMs = now
+        if (delta <= 0L) return
+
+        sessionAccumulatedMs += delta
+        pendingStatsSecondsRemainderMs += delta
+
+        val threshold = ListeningStatsRepository.qualifiedThresholdMs(track.durationMs)
+        if (!sessionQualified && sessionAccumulatedMs >= threshold) {
+            sessionQualified = true
+            val sec = pendingStatsSecondsRemainderMs / 1000L
+            pendingStatsSecondsRemainderMs %= 1000L
+            scope.launch {
+                listeningStatsRepository?.recordListeningDelta(
+                    track = track,
+                    listenedSeconds = sec,
+                    incrementPlayCount = true
+                )
+            }
+        } else if (pendingStatsSecondsRemainderMs >= 10_000L) {
+            val sec = pendingStatsSecondsRemainderMs / 1000L
+            pendingStatsSecondsRemainderMs %= 1000L
+            scope.launch {
+                listeningStatsRepository?.recordListeningDelta(
+                    track = if (sessionQualified) track else null,
+                    listenedSeconds = sec,
+                    incrementPlayCount = false
+                )
+            }
+        }
+    }
+
+    private fun flushListeningSession() {
+        val track = sessionTrack ?: return
+        val sec = pendingStatsSecondsRemainderMs / 1000L
+        pendingStatsSecondsRemainderMs %= 1000L
+        if (sec > 0L) {
+            val target = if (sessionQualified) track else null
+            scope.launch {
+                listeningStatsRepository?.recordListeningDelta(
+                    track = target,
+                    listenedSeconds = sec,
+                    incrementPlayCount = false
+                )
+            }
+        }
+    }
+
+    private fun finishCurrentListeningSession() {
+        flushListeningSession()
+        sessionTrack = null
+        sessionAccumulatedMs = 0L
+        sessionQualified = false
+        pendingStatsSecondsRemainderMs = 0L
+    }
+
     private fun startProgressTracker() {
         progressTrackerJob?.cancel()
         progressTrackerJob = scope.launch {
             while (isActive) {
                 if (exoPlayer.isPlaying) {
+                    val state = _playbackState.value
                     val currentPos = exoPlayer.currentPosition
-                    val duration = exoPlayer.duration.coerceAtLeast(0L)
+                    val duration = exoPlayer.duration.coerceAtLeast(state.currentTrack?.durationMs ?: 0L)
                     val buffered = exoPlayer.bufferedPosition
 
-                    // Check A-B repeat
-                    val a = _playbackState.value.abRepeatA
-                    val b = _playbackState.value.abRepeatB
+                    state.currentTrack?.let { tickListeningSession(it) }
+
+                    // A-B repeat
+                    val a = state.abRepeatA
+                    val b = state.abRepeatB
                     if (a != null && b != null && b > a && currentPos >= b) {
                         seekTo(a)
+                    }
+
+                    // SponsorBlock auto-skip
+                    if (state.isSponsorBlockEnabled && state.activeSponsorSegments.isNotEmpty()) {
+                        val hit = state.activeSponsorSegments.firstOrNull { seg ->
+                            currentPos in seg.startMs until seg.endMs && seg.endMs != lastSkippedSegmentEndMs
+                        }
+                        if (hit != null) {
+                            lastSkippedSegmentEndMs = hit.endMs
+                            val seekTarget = if (duration > 0L) hit.endMs.coerceAtMost(duration) else hit.endMs
+                            exoPlayer.seekTo(seekTarget)
+                            _playbackState.update {
+                                it.copy(lastSkippedSponsorLabel = "Skipped ${hit.category}")
+                            }
+                        }
+                    }
+
+                    // Crossfade volume envelope near end/start of track
+                    if (state.isCrossfadeEnabled && duration > 0L && exoPlayer.hasNextMediaItem()) {
+                        val fadeMs = state.crossfadeDurationSeconds * 1000L
+                        val remainingMs = duration - currentPos
+                        val targetVolume = when {
+                            remainingMs in 1..fadeMs -> (remainingMs.toFloat() / fadeMs.toFloat()).coerceIn(0.1f, 1.0f)
+                            currentPos in 0..fadeMs -> (currentPos.toFloat() / fadeMs.toFloat()).coerceIn(0.15f, 1.0f)
+                            else -> 1.0f
+                        }
+                        exoPlayer.volume = targetVolume
+                    } else if (exoPlayer.volume != 1.0f) {
+                        exoPlayer.volume = 1.0f
+                    }
+
+                    // Auto-pick related song near end of queue
+                    val track = state.currentTrack
+                    if (state.isAutoPickEnabled &&
+                        track != null &&
+                        !track.externalId.isNullOrBlank() &&
+                        currentIndex == currentQueue.lastIndex &&
+                        state.repeatMode == RepeatMode.OFF &&
+                        duration > 0L &&
+                        (duration - currentPos) <= 15_000L &&
+                        autoPickRequestedForTrackId != track.id
+                    ) {
+                        autoPickRequestedForTrackId = track.id
+                        fetchAndAppendAutoPick(track.externalId)
                     }
 
                     _playbackState.update {
@@ -347,14 +709,32 @@ class MelosAudioEngine(
                         )
                     }
                 }
-                delay(300L)
+                delay(250L)
+            }
+        }
+    }
+
+    private fun fetchAndAppendAutoPick(seedVideoId: String) {
+        val client = innerTubeClient ?: return
+        scope.launch {
+            val existingIds = currentQueue.mapNotNull { it.externalId }.toSet()
+            val candidates = client.getRelatedTracks(seedVideoId)
+            val next = candidates.firstOrNull { candidate ->
+                candidate.externalId != null &&
+                    candidate.externalId !in existingIds &&
+                    TrackMetadataFormatter.looksLikeSingleSong(candidate.durationMs, candidate.isLive)
+            }
+            if (next != null) {
+                addToQueue(next)
             }
         }
     }
 
     fun release() {
+        finishCurrentListeningSession()
         progressTrackerJob?.cancel()
         sleepTimerJob?.cancel()
+        sponsorJob?.cancel()
         equalizerEngine.release()
         exoPlayer.removeListener(this)
         exoPlayer.release()
@@ -363,7 +743,7 @@ class MelosAudioEngine(
     private fun Track.toMediaItem(): MediaItem {
         return MediaItem.Builder()
             .setMediaId(id)
-            .setUri(mediaUri)
+            .setUri(playbackUri)
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(title)
@@ -373,5 +753,9 @@ class MelosAudioEngine(
                     .build()
             )
             .build()
+    }
+
+    companion object {
+        private const val TAG = "MelosAudioEngine"
     }
 }

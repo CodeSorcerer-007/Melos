@@ -10,3 +10,7 @@
 local.properties
 *.apk
 app/build
+.kotlin/
+.vscode/
+brag-output/
+brag-output-*/

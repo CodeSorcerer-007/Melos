@@ -28,6 +28,16 @@ data class Track(
     val isFavorite: Boolean = false,
     val playCount: Int = 0,
     val lastPlayedTimestamp: Long = 0L,
-    val audioQuality: AudioQuality = AudioQuality()
-)
+    val audioQuality: AudioQuality = AudioQuality(),
+    val externalId: String? = null,
+    val localFileUri: Uri? = null,
+    val isLive: Boolean = false,
+    val channelId: String? = null
+) {
+    /** Returns the offline file URI when downloaded, otherwise the canonical media URI. */
+    val playbackUri: Uri
+        get() = localFileUri ?: mediaUri
 
+    val isOnlineTrack: Boolean
+        get() = sourceType == AudioSourceType.ONLINE_STREAM || !externalId.isNullOrBlank()
+}

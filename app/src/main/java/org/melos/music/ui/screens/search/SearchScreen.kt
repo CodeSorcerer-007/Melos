@@ -1,131 +1,543 @@
 package org.melos.music.ui.screens.search
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.melos.music.core.database.dao.SearchHistoryDao
+import org.melos.music.core.database.entity.SearchHistoryEntity
+import org.melos.music.core.model.MelosPlaybackState
+import org.melos.music.core.model.OnlineArtistSummary
+import org.melos.music.core.model.OnlinePlaylistSummary
+import org.melos.music.core.model.OnlineRelease
 import org.melos.music.core.model.Track
+import org.melos.music.core.online.InnerTubeClient
+import org.melos.music.core.repository.MusicRepository
 import org.melos.music.ui.components.EmptyStateView
 import org.melos.music.ui.components.TrackListItem
-import org.melos.music.ui.theme.HelveticaFontFamily
 import org.melos.music.ui.theme.MelosCyan
 
+enum class SearchScopeTab(val label: String) {
+    SONGS("Songs"),
+    ALBUMS("Albums"),
+    ARTISTS("Artists"),
+    PLAYLISTS("Playlists"),
+    LOCAL("On Device")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
-    allTracks: List<Track>,
-    currentTrackId: String?,
-    isPlaying: Boolean,
+    innerTubeClient: InnerTubeClient,
+    musicRepository: MusicRepository,
+    searchHistoryDao: SearchHistoryDao,
+    playbackState: MelosPlaybackState,
+    isOfflineMode: Boolean,
     onTrackClick: (Track, List<Track>) -> Unit,
-    onFavoriteToggle: (Track) -> Unit,
-    modifier: Modifier = Modifier
+    onToggleFavorite: (Track) -> Unit,
+    onPlayNext: (Track) -> Unit,
+    onAddToQueue: (Track) -> Unit,
+    onAddToPlaylist: (Track) -> Unit,
+    onDownloadTrack: (Track) -> Unit,
+    onNavigateToArtist: (OnlineArtistSummary) -> Unit,
+    onNavigateToAlbum: (OnlineRelease) -> Unit,
+    onNavigateToOnlinePlaylist: (OnlinePlaylistSummary) -> Unit
 ) {
-    var searchQuery by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val history by searchHistoryDao.observeRecentQueries(20).collectAsState(initial = emptyList())
 
-    val filteredTracks = remember(searchQuery, allTracks) {
-        if (searchQuery.isBlank()) emptyList()
-        else {
-            val q = searchQuery.trim().lowercase()
-            allTracks.filter { track ->
-                track.title.lowercase().contains(q) ||
-                        track.artist.lowercase().contains(q) ||
-                        track.album.lowercase().contains(q) ||
-                        track.genre.lowercase().contains(q)
-            }
+    var query by remember { mutableStateOf("") }
+    var submittedQuery by remember { mutableStateOf("") }
+    var activeTab by remember {
+        mutableStateOf(if (isOfflineMode) SearchScopeTab.LOCAL else SearchScopeTab.SONGS)
+    }
+
+    var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var localTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var onlineSongs by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var onlineAlbums by remember { mutableStateOf<List<OnlineRelease>>(emptyList()) }
+    var onlineArtists by remember { mutableStateOf<List<OnlineArtistSummary>>(emptyList()) }
+    var onlinePlaylists by remember { mutableStateOf<List<OnlinePlaylistSummary>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+
+    // Debounced live autocomplete suggestions + instant local search
+    LaunchedEffect(query, isOfflineMode) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            suggestions = emptyList()
+            localTracks = emptyList()
+            return@LaunchedEffect
+        }
+        localTracks = musicRepository.search(trimmed)
+        if (!isOfflineMode) {
+            delay(280L)
+            suggestions = innerTubeClient.getSearchSuggestions(trimmed)
+        } else {
+            suggestions = emptyList()
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Text(
-                text = "Search",
-                style = MaterialTheme.typography.headlineLarge,
-                fontFamily = HelveticaFontFamily,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+    fun executeSearch(targetQuery: String, tab: SearchScopeTab = activeTab) {
+        val trimmed = targetQuery.trim()
+        if (trimmed.isEmpty()) return
+        query = trimmed
+        submittedQuery = trimmed
+        suggestions = emptyList()
 
+        scope.launch {
+            searchHistoryDao.upsertQuery(SearchHistoryEntity(trimmed, System.currentTimeMillis()))
+            localTracks = musicRepository.search(trimmed)
+            if (isOfflineMode || tab == SearchScopeTab.LOCAL) {
+                isSearching = false
+                return@launch
+            }
+            isSearching = true
+            when (tab) {
+                SearchScopeTab.SONGS -> onlineSongs = innerTubeClient.searchSongs(trimmed)
+                SearchScopeTab.ALBUMS -> onlineAlbums = innerTubeClient.searchAlbums(trimmed)
+                SearchScopeTab.ARTISTS -> onlineArtists = innerTubeClient.searchArtists(trimmed)
+                SearchScopeTab.PLAYLISTS -> onlinePlaylists = innerTubeClient.searchPlaylists(trimmed)
+                SearchScopeTab.LOCAL -> Unit
+            }
+            isSearching = false
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Search") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
             OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
+                value = query,
+                onValueChange = { query = it },
                 placeholder = {
-                    Text(
-                        text = "Tracks, artists, albums, or genres...",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = HelveticaFontFamily
-                    )
+                    Text(if (isOfflineMode) "Search offline & local songs..." else "Songs, albums, artists, playlists...")
                 },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search",
-                        tint = MelosCyan
-                    )
-                },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Clear, contentDescription = "Clear")
+                    if (query.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                query = ""
+                                submittedQuery = ""
+                                suggestions = emptyList()
+                                onlineSongs = emptyList()
+                                onlineAlbums = emptyList()
+                                onlineArtists = emptyList()
+                                onlinePlaylists = emptyList()
+                            }
+                        ) {
+                            Icon(Icons.Default.Clear, contentDescription = "Clear search")
                         }
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MelosCyan,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                )
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { executeSearch(query) }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
             )
-        }
 
-        if (searchQuery.isBlank()) {
-            EmptyStateView(
-                icon = Icons.Default.Search,
-                title = "Search Melos",
-                message = "Search across your local music, public-domain masterpieces, and legal radio stations."
-            )
-        } else if (filteredTracks.isEmpty()) {
-            EmptyStateView(
-                icon = Icons.Default.Search,
-                title = "No Matches Found",
-                message = "No tracks matched '$searchQuery'. Try checking spelling or search by artist name."
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 96.dp)
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(filteredTracks) { track ->
-                    TrackListItem(
-                        track = track,
-                        isCurrentTrack = track.id == currentTrackId,
-                        isPlaying = isPlaying && track.id == currentTrackId,
-                        onClick = { onTrackClick(track, filteredTracks) },
-                        onFavoriteToggle = { onFavoriteToggle(track) }
+                items(SearchScopeTab.entries) { tab ->
+                    FilterChip(
+                        selected = activeTab == tab,
+                        onClick = {
+                            activeTab = tab
+                            if (submittedQuery.isNotEmpty() || query.isNotBlank()) {
+                                executeSearch(query.ifBlank { submittedQuery }, tab)
+                            }
+                        },
+                        label = { Text(tab.label) }
                     )
                 }
             }
+
+            if (isOfflineMode && activeTab != SearchScopeTab.LOCAL) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.CloudOff, contentDescription = null, tint = MelosCyan)
+                        Text(
+                            "Offline Mode is enabled. Online search is paused; showing On Device results under 'On Device'.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+
+            if (isSearching) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = MelosCyan)
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 140.dp)
+            ) {
+                // Live autocomplete suggestions when typing
+                if (suggestions.isNotEmpty() && query.trim() != submittedQuery) {
+                    items(suggestions) { sug ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { executeSearch(sug) }
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = MelosCyan, modifier = Modifier.size(18.dp))
+                            Text(sug, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+
+                // Recent search history when query is empty
+                if (query.isBlank() && history.isNotEmpty()) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Recent Searches",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            TextButton(onClick = { scope.launch { searchHistoryDao.clearAll() } }) {
+                                Text("Clear")
+                            }
+                        }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(history, key = { it.query }) { item ->
+                                AssistChip(
+                                    onClick = { executeSearch(item.query) },
+                                    label = { Text(item.query) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    trailingIcon = {
+                                        Icon(
+                                            Icons.Default.Clear,
+                                            contentDescription = "Remove",
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clickable {
+                                                    scope.launch { searchHistoryDao.deleteQuery(item.query) }
+                                                }
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Results by active tab
+                when (activeTab) {
+                    SearchScopeTab.LOCAL -> {
+                        if (localTracks.isEmpty() && query.isNotBlank()) {
+                            item {
+                                EmptySearchBox("No matching local or downloaded songs.")
+                            }
+                        } else {
+                            items(localTracks, key = { "loc_${it.id}" }) { track ->
+                                TrackListItem(
+                                    track = track,
+                                    isPlaying = playbackState.currentTrack?.id == track.id,
+                                    onClick = { onTrackClick(track, localTracks) },
+                                    onFavoriteClick = { onToggleFavorite(track) },
+                                    onPlayNext = { onPlayNext(track) },
+                                    onAddToQueue = { onAddToQueue(track) },
+                                    onAddToPlaylist = { onAddToPlaylist(track) },
+                                    onDownload = { onDownloadTrack(track) },
+                                    onGoToArtist = track.channelId?.let { cid ->
+                                        { onNavigateToArtist(OnlineArtistSummary(cid, track.artist)) }
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    SearchScopeTab.SONGS -> {
+                        val combined = if (onlineSongs.isNotEmpty()) onlineSongs else localTracks
+                        if (combined.isEmpty() && submittedQuery.isNotBlank() && !isSearching) {
+                            item { EmptySearchBox("No songs found for '$submittedQuery'.") }
+                        } else {
+                            items(combined, key = { "song_${it.id}" }) { track ->
+                                TrackListItem(
+                                    track = track,
+                                    isPlaying = playbackState.currentTrack?.id == track.id,
+                                    onClick = { onTrackClick(track, combined) },
+                                    onFavoriteClick = { onToggleFavorite(track) },
+                                    onPlayNext = { onPlayNext(track) },
+                                    onAddToQueue = { onAddToQueue(track) },
+                                    onAddToPlaylist = { onAddToPlaylist(track) },
+                                    onDownload = { onDownloadTrack(track) },
+                                    onGoToArtist = track.channelId?.let { cid ->
+                                        { onNavigateToArtist(OnlineArtistSummary(cid, track.artist)) }
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    SearchScopeTab.ALBUMS -> {
+                        if (onlineAlbums.isEmpty() && submittedQuery.isNotBlank() && !isSearching) {
+                            item { EmptySearchBox("No albums found for '$submittedQuery'.") }
+                        } else {
+                            items(onlineAlbums, key = { "alb_${it.id}" }) { album ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onNavigateToAlbum(album) }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (!album.thumbnailUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = album.thumbnailUrl,
+                                                contentDescription = album.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.matchParentSize()
+                                            )
+                                        } else {
+                                            Icon(Icons.Default.Album, contentDescription = null)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            album.title,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            listOfNotNull(album.artist, album.year).joinToString(" • "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SearchScopeTab.ARTISTS -> {
+                        if (onlineArtists.isEmpty() && submittedQuery.isNotBlank() && !isSearching) {
+                            item { EmptySearchBox("No artists found for '$submittedQuery'.") }
+                        } else {
+                            items(onlineArtists, key = { "art_${it.id}" }) { artist ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onNavigateToArtist(artist) }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (!artist.thumbnailUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = artist.thumbnailUrl,
+                                                contentDescription = artist.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.matchParentSize()
+                                            )
+                                        } else {
+                                            Icon(Icons.Default.Person, contentDescription = null)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        artist.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SearchScopeTab.PLAYLISTS -> {
+                        if (onlinePlaylists.isEmpty() && submittedQuery.isNotBlank() && !isSearching) {
+                            item { EmptySearchBox("No playlists found for '$submittedQuery'.") }
+                        } else {
+                            items(onlinePlaylists, key = { "pl_${it.id}" }) { pl ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onNavigateToOnlinePlaylist(pl) }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (!pl.thumbnailUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = pl.thumbnailUrl,
+                                                contentDescription = pl.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.matchParentSize()
+                                            )
+                                        } else {
+                                            Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            pl.title,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        pl.author?.takeIf { it.isNotBlank() }?.let { author ->
+                                            Text(
+                                                author,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun EmptySearchBox(message: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 48.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        EmptyStateView(
+            icon = Icons.Default.Search,
+            title = "No Results",
+            message = message
+        )
     }
 }

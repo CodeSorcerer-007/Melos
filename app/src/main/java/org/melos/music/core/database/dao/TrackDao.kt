@@ -1,8 +1,6 @@
 package org.melos.music.core.database.dao
 
 import androidx.room.Dao
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import androidx.room.Upsert
@@ -20,8 +18,14 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE id = :id")
     suspend fun getTrackById(id: String): TrackEntity?
 
+    @Query("SELECT * FROM tracks WHERE externalId = :externalId LIMIT 1")
+    suspend fun getTrackByExternalId(externalId: String): TrackEntity?
+
     @Query("SELECT * FROM tracks WHERE isFavorite = 1 ORDER BY title COLLATE NOCASE ASC")
     fun observeFavoriteTracks(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE localFileUri IS NOT NULL ORDER BY dateAdded DESC")
+    fun observeDownloadedTracks(): Flow<List<TrackEntity>>
 
     @Query("SELECT * FROM tracks ORDER BY dateAdded DESC LIMIT :limit")
     fun observeRecentlyAdded(limit: Int = 50): Flow<List<TrackEntity>>
@@ -58,6 +62,12 @@ interface TrackDao {
 
     @Query("UPDATE tracks SET playCount = playCount + 1, lastPlayedTimestamp = :timestamp WHERE id = :id")
     suspend fun recordPlay(id: String, timestamp: Long)
+
+    @Query("UPDATE tracks SET localFileUri = :localFileUri, canDownload = 1 WHERE id = :id")
+    suspend fun setLocalFileUri(id: String, localFileUri: String?)
+
+    @Query("UPDATE tracks SET sponsorSegmentsJson = :segmentsJson WHERE id = :id")
+    suspend fun setSponsorSegmentsJson(id: String, segmentsJson: String?)
 
     @Query("DELETE FROM tracks WHERE id = :id")
     suspend fun deleteTrackById(id: String)

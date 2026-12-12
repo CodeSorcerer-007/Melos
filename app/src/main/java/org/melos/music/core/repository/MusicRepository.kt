@@ -8,6 +8,7 @@ import org.melos.music.core.model.Track
 interface MusicRepository {
     fun observeAllTracks(): Flow<List<Track>>
     fun observeFavoriteTracks(): Flow<List<Track>>
+    fun observeDownloadedTracks(): Flow<List<Track>>
     fun observeRecentlyAdded(limit: Int = 50): Flow<List<Track>>
     fun observeRecentlyPlayed(limit: Int = 50): Flow<List<Track>>
     fun observeMostPlayed(limit: Int = 50): Flow<List<Track>>
@@ -18,9 +19,12 @@ interface MusicRepository {
     fun observeTracksByGenre(genre: String): Flow<List<Track>>
 
     suspend fun getTrackById(id: String): Track?
+    suspend fun getTrackByExternalId(externalId: String): Track?
     suspend fun search(query: String): List<Track>
     suspend fun setFavorite(trackId: String, isFavorite: Boolean)
+    suspend fun setFavoriteForTrack(track: Track, isFavorite: Boolean)
     suspend fun recordPlay(trackId: String)
+    suspend fun setLocalFileUri(trackId: String, localFileUri: String?)
     suspend fun insertOrUpdateTracks(tracks: List<Track>)
     suspend fun deleteTrack(trackId: String)
 }

@@ -1,7 +1,6 @@
 package org.melos.music.ui.screens.queue
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,94 +9,106 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.ClearAll
-import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import org.melos.music.core.model.MelosPlaybackState
 import org.melos.music.core.model.Track
 import org.melos.music.ui.components.EmptyStateView
 import org.melos.music.ui.components.TrackListItem
-import org.melos.music.ui.theme.HelveticaFontFamily
-import org.melos.music.ui.theme.MelosCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueScreen(
-    queue: List<Track>,
-    currentTrackIndex: Int,
-    isPlaying: Boolean,
-    onTrackClick: (Track, List<Track>) -> Unit,
+    playbackState: MelosPlaybackState,
+    onSelectTrack: (Track, List<Track>) -> Unit,
+    onRemoveAt: (Int) -> Unit,
     onClearQueue: () -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    onToggleFavorite: (Track) -> Unit,
+    onAddToPlaylist: (Track) -> Unit,
+    onBack: () -> Unit
 ) {
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
+    val queue = playbackState.queue
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Playing Queue (${queue.size})") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (queue.size > 1) {
+                        IconButton(onClick = onClearQueue) {
+                            Icon(Icons.Default.ClearAll, contentDescription = "Clear Queue")
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        }
+    ) { padding ->
+        if (queue.isEmpty()) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxSize()
+                    .padding(padding),
+                contentAlignment = Alignment.Center
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                Text(
-                    text = "Playing Queue (${queue.size})",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontFamily = HelveticaFontFamily,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                TextButton(onClick = onClearQueue) {
-                    Text(
-                        text = "Clear",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontFamily = HelveticaFontFamily,
-                        color = MelosCyan
-                    )
-                }
-            }
-
-            if (queue.isEmpty()) {
                 EmptyStateView(
-                    icon = Icons.Default.QueueMusic,
+                    icon = Icons.AutoMirrored.Filled.QueueMusic,
                     title = "Queue is Empty",
-                    message = "Pick any track from Home, Library, or Radio to start listening."
+                    message = "Play any track or use 'Add to Queue' from the track menu."
                 )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 96.dp)
+            }
+            return@Scaffold
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(bottom = 120.dp)
+        ) {
+            itemsIndexed(queue, key = { idx, t -> "${idx}_${t.id}" }) { index, track ->
+                val isCurrent = index == playbackState.queueIndex
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(queue) { index, track ->
-                        val isCurrent = index == currentTrackIndex
-                        TrackListItem(
-                            track = track,
-                            isCurrentTrack = isCurrent,
-                            isPlaying = isPlaying && isCurrent,
-                            onClick = { onTrackClick(track, queue) },
-                            onFavoriteToggle = {}
-                        )
+                    TrackListItem(
+                        track = track,
+                        isPlaying = isCurrent,
+                        onClick = { onSelectTrack(track, queue) },
+                        onFavoriteClick = { onToggleFavorite(track) },
+                        onAddToPlaylist = { onAddToPlaylist(track) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!isCurrent && queue.size > 1) {
+                        IconButton(onClick = { onRemoveAt(index) }) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Remove from queue",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }

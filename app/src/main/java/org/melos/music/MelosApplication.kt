@@ -18,12 +18,14 @@ class MelosApplication : Application() {
         super.onCreate()
         container = MelosContainer(this)
 
-        // Preload radio stations & curated legal tracks into database
+        // Preload radio stations & curated legal tracks into database, and initialize LAN sync if enabled
         applicationScope.launch {
             container.radioStationRepository.seedCuratedStations()
             val curatedTracks = container.legalCatalogRepository.getPublicDomainClassicalTracks() +
                     container.legalCatalogRepository.getCreativeCommonsFeaturedTracks()
             container.musicRepository.insertOrUpdateTracks(curatedTracks)
+            // Touch lazy LocalSyncManager so UDP/TCP server auto-starts when enabled in preferences
+            container.localSyncManager.hashCode()
         }
     }
 }

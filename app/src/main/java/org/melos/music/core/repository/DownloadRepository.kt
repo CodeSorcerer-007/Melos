@@ -15,7 +15,14 @@ interface DownloadRepository {
     fun observeAllDownloads(): Flow<List<DownloadItem>>
     fun observeCompletedDownloads(): Flow<List<DownloadItem>>
     suspend fun addDownload(item: DownloadItem)
-    suspend fun updateDownloadProgress(id: String, downloadedBytes: Long, totalBytes: Long, status: DownloadStatus)
+    suspend fun updateDownloadProgress(
+        id: String,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        status: DownloadStatus,
+        localUri: String? = null,
+        errorMessage: String? = null
+    )
     suspend fun deleteDownload(id: String)
 }
 
@@ -43,7 +50,9 @@ class DownloadRepositoryImpl(
                 downloadedBytes = item.downloadedBytes,
                 status = item.status.name,
                 errorMessage = item.errorMessage,
-                createdAt = item.createdAt
+                createdAt = item.createdAt,
+                artworkUrl = item.artworkUrl,
+                playlistId = item.playlistId
             )
         )
     }
@@ -52,9 +61,11 @@ class DownloadRepositoryImpl(
         id: String,
         downloadedBytes: Long,
         totalBytes: Long,
-        status: DownloadStatus
+        status: DownloadStatus,
+        localUri: String?,
+        errorMessage: String?
     ) = withContext(ioDispatcher) {
-        downloadDao.updateProgress(id, downloadedBytes, totalBytes, status.name)
+        downloadDao.updateProgress(id, downloadedBytes, totalBytes, status.name, localUri, errorMessage)
     }
 
     override suspend fun deleteDownload(id: String) = withContext(ioDispatcher) {
@@ -72,6 +83,8 @@ class DownloadRepositoryImpl(
         downloadedBytes = downloadedBytes,
         status = runCatching { DownloadStatus.valueOf(status) }.getOrDefault(DownloadStatus.PENDING),
         errorMessage = errorMessage,
-        createdAt = createdAt
+        createdAt = createdAt,
+        artworkUrl = artworkUrl,
+        playlistId = playlistId
     )
 }

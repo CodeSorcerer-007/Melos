@@ -1,38 +1,42 @@
 # Melos Privacy Policy
 
-Last updated: November 2026
+Last updated: December 2026
 
-## 1. Our Core Principle: Zero Telemetry
+## 1. Our Core Principle: Zero Analytics & Zero Accounts
 
-Melos is designed from the ground up as a **privacy-first** application. We believe your listening habits, playlists, and personal audio files belong solely to you.
+Melos is built as a **privacy-first**, offline-capable Android music player under the **Apache-2.0 License**. Your library, listening statistics, playlists, and personal audio files remain under your control on your device.
 
 ## 2. Information We Do NOT Collect
 
-- We do **NOT** require an account, email address, or phone number.
-- We do **NOT** track, log, or transmit your listening history.
-- We do **NOT** collect analytics, behavioral data, or telemetry.
-- We do **NOT** integrate advertising SDKs, tracking pixels, or data brokers.
-- We do **NOT** sell, rent, or monetize your information in any way.
+- We do **NOT** require an account, login, email address, or phone number.
+- We do **NOT** run central servers, analytics SDKs, advertising SDKs, or telemetry pipelines.
+- We do **NOT** upload your listening history, Time Machine recaps, or Wrapped summaries to any cloud backend.
 
 ## 3. Data Stored Locally On Your Device
 
-All application data is persisted exclusively in local SQLite database files and encrypted DataStore files on your device:
-- **Local Track Metadata:** Titles, artist names, album titles, and artwork paths indexed from your device storage.
-- **Playlists:** Custom playlist definitions and track ordering created by you.
-- **Playback State:** Last played track position to enable resume functionality.
-- **User Preferences:** Dark theme selection, equalizer presets, and audio settings.
+Application data is persisted locally in Android Room SQLite databases and Jetpack DataStore preferences:
+- **Media Library & Metadata:** Track metadata from device storage (`MediaStore`), open catalogs, downloaded tracks, and playlists/folders created or imported by you.
+- **Search History & Lyrics Cache:** Recent search queries and cached `.lrc`/plain lyrics so offline viewing works quickly.
+- **Listening Statistics:** Local monthly minutes and per-song play counts used solely for your on-device Time Machine and Wrapped views. You can disable this toggle in Settings at any time.
+- **Sync Keys:** Device pairing secrets (`SRP-6a` / `HKDF-SHA256` derived AES-256 keys) when you explicitly pair two of your devices over local Wi-Fi.
 
-You can completely remove all data at any time by clearing the application storage in your Android system settings.
+## 4. Direct Third-Party & Local Network Requests
 
-## 4. Permissions Requested & Why
+Optional online features communicate directly from your device (without any Melos proxy or tracking):
+- **Streaming & Metadata Lookups:** Direct queries to public YouTube / InnerTube endpoints when searching, browsing artists/albums, or streaming audio (disabled automatically when **Offline Mode** is turned on).
+- **Lyrics Lookups:** Direct queries to LRCLIB (`lrclib.net`) and public fallback lyric providers (`lyrics.ovh`, `paroles.net`, `lyricsmania.com`).
+- **SponsorBlock:** Segment queries to `sponsor.ajay.app` using public video IDs when SponsorBlock skipping is enabled.
+- **Internet Radio:** Direct connections to user-selected or curated public radio stream URLs.
+- **Local Wi-Fi Sync:** Optional peer-to-peer LAN UDP discovery (`45454`) and encrypted TCP exchange only between devices you explicitly pair with a 6-digit PIN on the same local network.
 
-Melos requests only the minimum permissions required to play audio:
-- `READ_MEDIA_AUDIO` / `READ_EXTERNAL_STORAGE`: Needed to scan and index user-owned audio files on local storage.
-- `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_MEDIA_PLAYBACK`: Required by Android to keep playback active when the screen is locked or another app is open.
-- `POST_NOTIFICATIONS`: Required on Android 13+ to display media player controls (Play, Pause, Skip) in the notification shade.
-- `INTERNET`: Required solely for lawful internet radio streams and authorized public-domain audio downloads.
+## 5. Permissions Requested & Why
 
-## 5. Contact & Open Source Auditing
+- `READ_MEDIA_AUDIO` / `READ_EXTERNAL_STORAGE`: Index user-owned audio files on local device storage.
+- `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_MEDIA_PLAYBACK`: Keep audio playback running reliably when the screen is off or backgrounded.
+- `POST_NOTIFICATIONS`: Display media notification controls on Android 13+.
+- `INTERNET` / `ACCESS_NETWORK_STATE`: Play online streams, radio stations, lyrics, and enforce Wi-Fi-only download preferences.
+- `ACCESS_WIFI_STATE` / `CHANGE_WIFI_MULTICAST_STATE`: Used only for user-enabled Local Wi-Fi Sync peer discovery.
 
-Because Melos is open source, anyone can audit our codebase to verify that no tracking or data transmission occurs.
-Source repository: [https://github.com/melos-music/melos](https://github.com/melos-music/melos)
+## 6. Open Source Transparency
+
+Melos is open source under the Apache-2.0 License, allowing anyone to audit all network requests and storage logic directly in the repository.

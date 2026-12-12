@@ -1,5 +1,6 @@
 package org.melos.music.core.repository
 
+import android.net.Uri
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -22,6 +23,9 @@ class MusicRepositoryImpl(
     override fun observeFavoriteTracks(): Flow<List<Track>> =
         trackDao.observeFavoriteTracks().map { entities -> entities.map { it.toDomain() } }
 
+    override fun observeDownloadedTracks(): Flow<List<Track>> =
+        trackDao.observeDownloadedTracks().map { entities -> entities.map { it.toDomain() } }
+
     override fun observeRecentlyAdded(limit: Int): Flow<List<Track>> =
         trackDao.observeRecentlyAdded(limit).map { entities -> entities.map { it.toDomain() } }
 
@@ -43,7 +47,7 @@ class MusicRepositoryImpl(
                         artist = first.artist,
                         year = tracks.map { it.year }.filter { it > 0 }.minOrNull() ?: 0,
                         trackCount = tracks.size,
-                        artworkUri = first.artworkUri?.let { android.net.Uri.parse(it) }
+                        artworkUri = first.artworkUri?.let { Uri.parse(it) }
                     )
                 }.sortedBy { it.title.lowercase() }
         }
@@ -60,7 +64,7 @@ class MusicRepositoryImpl(
                         name = artistName,
                         trackCount = tracks.size,
                         albumCount = albumCount,
-                        artworkUri = first.artworkUri?.let { android.net.Uri.parse(it) }
+                        artworkUri = first.artworkUri?.let { Uri.parse(it) }
                     )
                 }.sortedBy { it.name.lowercase() }
         }
@@ -78,6 +82,10 @@ class MusicRepositoryImpl(
         trackDao.getTrackById(id)?.toDomain()
     }
 
+    override suspend fun getTrackByExternalId(externalId: String): Track? = withContext(ioDispatcher) {
+        trackDao.getTrackByExternalId(externalId)?.toDomain()
+    }
+
     override suspend fun search(query: String): List<Track> = withContext(ioDispatcher) {
         trackDao.searchTracks(query).map { it.toDomain() }
     }
@@ -86,12 +94,42 @@ class MusicRepositoryImpl(
         trackDao.setFavorite(trackId, isFavorite)
     }
 
+    override suspend fun setFavoriteForTrack(track: Track, isFavorite: Boolean) = withContext(ioDispatcher) {
+        val existing = trackDao.getTrackById(track.id)
+        if (existing == null) {
+            trackDao.upsertTrack(TrackEntity.fromDomain(track.copy(isFavorite = isFavorite)))
+        } else {
+            trackDao.setFavorite(track.id, isFavorite)
+        }
+    }
+
     override suspend fun recordPlay(trackId: String) = withContext(ioDispatcher) {
         trackDao.recordPlay(trackId, System.currentTimeMillis())
     }
 
+    override suspend fun setLocalFileUri(trackId: String, localFileUri: String?) = withContext(ioDispatcher) {
+        trackDao.setLocalFileUri(trackId, localFileUri)
+    }
+
     override suspend fun insertOrUpdateTracks(tracks: List<Track>) = withContext(ioDispatcher) {
-        trackDao.upsertTracks(tracks.map { TrackEntity.fromDomain(it) })
+        // Preserve existing favorite/playCount/localFileUri when refreshing catalog entries
+        val merged = tracks.map { incoming ->
+            val existing = trackDao.getTrackById(incoming.id)
+            if (existing != null) {
+                TrackEntity.fromDomain(
+                    incoming.copy(
+                        isFavorite = existing.isFavorite || incoming.isFavorite,
+                        playCount = maxOf(existing.playCount, incoming.playCount),
+                        lastPlayedTimestamp = maxOf(existing.lastPlayedTimestamp, incoming.lastPlayedTimestamp),
+                        localFileUri = incoming.localFileUri ?: existing.localFileUri?.let { Uri.parse(it) }
+                    ),
+                    sponsorSegmentsJson = existing.sponsorSegmentsJson
+                )
+            } else {
+                TrackEntity.fromDomain(incoming)
+            }
+        }
+        trackDao.upsertTracks(merged)
     }
 
     override suspend fun deleteTrack(trackId: String) = withContext(ioDispatcher) {

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,28 +13,37 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.melos.music.core.model.LyricLine
+import org.melos.music.core.model.Lyrics
 import org.melos.music.core.model.Track
 import org.melos.music.ui.components.EmptyStateView
-import org.melos.music.ui.theme.HelveticaFontFamily
 import org.melos.music.ui.theme.MelosCyan
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LyricsScreen(
     track: Track?,
@@ -43,87 +51,139 @@ fun LyricsScreen(
     currentPositionMs: Long,
     onLineClick: (Long) -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    lyricsObj: Lyrics? = null,
+    isLoading: Boolean = false,
+    onRefresh: (() -> Unit)? = null
 ) {
+    val activeLines = lyricsObj?.lines?.takeIf { it.isNotEmpty() } ?: lyrics
+    val plainText = lyricsObj?.plainText
+    val sourceLabel = lyricsObj?.source
+
+    val activeIndex = activeLines.indexOfLast { it.timestampMs <= currentPositionMs }
     val listState = rememberLazyListState()
 
-    // Find current lyric index
-    val activeIndex = lyrics.indexOfLast { it.timestampMs <= currentPositionMs }.coerceAtLeast(0)
-
     LaunchedEffect(activeIndex) {
-        if (lyrics.isNotEmpty() && activeIndex in lyrics.indices) {
-            listState.animateScrollToItem(activeIndex)
+        if (activeIndex >= 0 && activeLines.isNotEmpty()) {
+            listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
         }
     }
 
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Header
-            Row(
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = track?.title ?: "Lyrics",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (track != null) {
+                            Text(
+                                text = track.artist + (sourceLabel?.let { " • Source: $it" } ?: ""),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (onRefresh != null && track != null) {
+                        IconButton(onClick = onRefresh, enabled = !isLoading) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh Lyrics")
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        }
+    ) { padding ->
+        if (isLoading) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxSize()
+                    .padding(padding),
+                contentAlignment = Alignment.Center
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.Default.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                CircularProgressIndicator(color = MelosCyan)
+            }
+            return@Scaffold
+        }
 
-                Column(modifier = Modifier.weight(1f)) {
+        if (activeLines.isEmpty() && plainText.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentAlignment = Alignment.Center
+            ) {
+                EmptyStateView(
+                    icon = Icons.Default.Lyrics,
+                    title = "No Lyrics Found",
+                    message = "No sidecar .lrc or online synced lyrics were found for this track."
+                )
+            }
+            return@Scaffold
+        }
+
+        if (activeLines.isNotEmpty()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                itemsIndexed(activeLines) { index, line ->
+                    val isCurrent = index == activeIndex
                     Text(
-                        text = track?.title ?: "Lyrics",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontFamily = HelveticaFontFamily,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = track?.artist ?: "",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = HelveticaFontFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = line.text,
+                        fontSize = if (isCurrent) 22.sp else 18.sp,
+                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isCurrent) MelosCyan else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onLineClick(line.timestampMs) }
+                            .padding(vertical = 4.dp)
                     )
                 }
             }
-
-            if (lyrics.isEmpty()) {
-                EmptyStateView(
-                    icon = Icons.Default.MusicNote,
-                    title = "No Synchronized Lyrics",
-                    message = "This track does not have embedded LRC lyrics or an authorized lyric stream."
-                )
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 64.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 20.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = MaterialTheme.shapes.small
                 ) {
-                    itemsIndexed(lyrics) { index, line ->
-                        val isCurrent = index == activeIndex
-                        Text(
-                            text = line.text,
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontSize = if (isCurrent) 22.sp else 16.sp,
-                                lineHeight = if (isCurrent) 30.sp else 24.sp
-                            ),
-                            fontFamily = HelveticaFontFamily,
-                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isCurrent) MelosCyan else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            textAlign = TextAlign.Start,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onLineClick(line.timestampMs) }
-                                .padding(vertical = 4.dp)
-                        )
-                    }
+                    Text(
+                        text = "Plain lyrics (unsynced)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MelosCyan,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
                 }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = plainText.orEmpty(),
+                    style = MaterialTheme.typography.bodyLarge,
+                    lineHeight = 28.sp
+                )
             }
         }
     }

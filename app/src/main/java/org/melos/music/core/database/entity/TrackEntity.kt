@@ -1,11 +1,11 @@
 package org.melos.music.core.database.entity
 
+import android.net.Uri
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import org.melos.music.core.model.AudioQuality
 import org.melos.music.core.model.AudioSourceType
 import org.melos.music.core.model.Track
-import android.net.Uri
 
 @Entity(tableName = "tracks")
 data class TrackEntity(
@@ -41,7 +41,13 @@ data class TrackEntity(
     val bitDepth: Int,
     val channelCount: Int,
     val isLossless: Boolean,
-    val isHiRes: Boolean
+    val isHiRes: Boolean,
+    // Online streaming & offline download extensions (v2)
+    val externalId: String? = null,
+    val localFileUri: String? = null,
+    val isLive: Boolean = false,
+    val channelId: String? = null,
+    val sponsorSegmentsJson: String? = null
 ) {
     fun toDomain(): Track = Track(
         id = id,
@@ -77,11 +83,15 @@ data class TrackEntity(
             channelCount = channelCount,
             isLossless = isLossless,
             isHiRes = isHiRes
-        )
+        ),
+        externalId = externalId,
+        localFileUri = localFileUri?.let { Uri.parse(it) },
+        isLive = isLive,
+        channelId = channelId
     )
 
     companion object {
-        fun fromDomain(track: Track): TrackEntity = TrackEntity(
+        fun fromDomain(track: Track, sponsorSegmentsJson: String? = null): TrackEntity = TrackEntity(
             id = track.id,
             title = track.title,
             artist = track.artist,
@@ -113,8 +123,12 @@ data class TrackEntity(
             bitDepth = track.audioQuality.bitDepth,
             channelCount = track.audioQuality.channelCount,
             isLossless = track.audioQuality.isLossless,
-            isHiRes = track.audioQuality.isHiRes
+            isHiRes = track.audioQuality.isHiRes,
+            externalId = track.externalId,
+            localFileUri = track.localFileUri?.toString(),
+            isLive = track.isLive,
+            channelId = track.channelId,
+            sponsorSegmentsJson = sponsorSegmentsJson
         )
     }
 }
-

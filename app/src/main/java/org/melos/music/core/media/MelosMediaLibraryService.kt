@@ -7,20 +7,20 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.annotation.OptIn
-import androidx.core.app.NotificationCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.SessionCommand
-import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.melos.music.MainActivity
 import org.melos.music.MelosApplication
-import org.melos.music.R
+import org.melos.music.core.model.Track
 
 @OptIn(UnstableApi::class)
 class MelosMediaLibraryService : MediaLibraryService() {
@@ -50,7 +50,14 @@ class MelosMediaLibraryService : MediaLibraryService() {
                 params: LibraryParams?
             ): ListenableFuture<LibraryResult<MediaItem>> {
                 val rootItem = MediaItem.Builder()
-                    .setMediaId("ROOT_MELOS_LIBRARY")
+                    .setMediaId(ROOT_ID)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle("Melos")
+                            .setIsBrowsable(true)
+                            .setIsPlayable(false)
+                            .build()
+                    )
                     .build()
                 return Futures.immediateFuture(LibraryResult.ofItem(rootItem, params))
             }
@@ -63,11 +70,24 @@ class MelosMediaLibraryService : MediaLibraryService() {
                 pageSize: Int,
                 params: LibraryParams?
             ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-                val items = container.audioEngine.playbackState.value.queue.map { track ->
-                    MediaItem.Builder()
-                        .setMediaId(track.id)
-                        .setUri(track.mediaUri)
-                        .build()
+                val items = when (parentId) {
+                    ROOT_ID -> listOf(
+                        browsableFolder(QUEUE_ID, "Now Playing Queue"),
+                        browsableFolder(FAVORITES_ID, "Favorites"),
+                        browsableFolder(OFFLINE_ID, "Offline Library"),
+                        browsableFolder(RECENT_ID, "Recently Played")
+                    )
+                    QUEUE_ID -> container.audioEngine.playbackState.value.queue.map { it.toBrowseMediaItem() }
+                    FAVORITES_ID -> runBlocking {
+                        container.musicRepository.observeFavoriteTracks().first().map { it.toBrowseMediaItem() }
+                    }
+                    OFFLINE_ID -> runBlocking {
+                        container.musicRepository.observeDownloadedTracks().first().map { it.toBrowseMediaItem() }
+                    }
+                    RECENT_ID -> runBlocking {
+                        container.musicRepository.observeRecentlyPlayed(30).first().map { it.toBrowseMediaItem() }
+                    }
+                    else -> emptyList()
                 }
                 return Futures.immediateFuture(
                     LibraryResult.ofItemList(ImmutableList.copyOf(items), params)
@@ -94,6 +114,34 @@ class MelosMediaLibraryService : MediaLibraryService() {
         super.onDestroy()
     }
 
+    private fun browsableFolder(id: String, title: String): MediaItem =
+        MediaItem.Builder()
+            .setMediaId(id)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setIsBrowsable(true)
+                    .setIsPlayable(false)
+                    .build()
+            )
+            .build()
+
+    private fun Track.toBrowseMediaItem(): MediaItem =
+        MediaItem.Builder()
+            .setMediaId(id)
+            .setUri(playbackUri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setArtist(artist)
+                    .setAlbumTitle(album)
+                    .setArtworkUri(artworkUri)
+                    .setIsBrowsable(false)
+                    .setIsPlayable(true)
+                    .build()
+            )
+            .build()
+
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -112,5 +160,10 @@ class MelosMediaLibraryService : MediaLibraryService() {
     companion object {
         const val CHANNEL_ID = "melos_playback_channel"
         const val NOTIFICATION_ID = 1001
+        const val ROOT_ID = "ROOT_MELOS_LIBRARY"
+        const val QUEUE_ID = "MELOS_QUEUE"
+        const val FAVORITES_ID = "MELOS_FAVORITES"
+        const val OFFLINE_ID = "MELOS_OFFLINE"
+        const val RECENT_ID = "MELOS_RECENT"
     }
 }

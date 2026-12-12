@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,191 +19,402 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import org.melos.music.core.model.AudioSourceType
+import org.melos.music.core.model.MelosPlaybackState
+import org.melos.music.core.model.MonthlyListenStats
+import org.melos.music.core.model.Playlist
 import org.melos.music.core.model.Track
-import org.melos.music.ui.components.SourceQualityBadge
+import org.melos.music.core.stats.ListeningStatsRepository
 import org.melos.music.ui.components.TrackListItem
-import org.melos.music.ui.theme.HelveticaFontFamily
 import org.melos.music.ui.theme.MelosCyan
-import org.melos.music.ui.theme.MelosDarkSurfaceCard
+import java.time.LocalDate
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
+    playbackState: MelosPlaybackState,
+    pinnedPlaylists: List<Playlist>,
+    recentlyPlayed: List<Track>,
     curatedTracks: List<Track>,
-    recentTracks: List<Track>,
-    favoriteTracks: List<Track>,
-    currentTrackId: String?,
-    isPlaying: Boolean,
+    discoverTracks: List<Track>,
+    isDiscoverLoading: Boolean,
+    isOfflineMode: Boolean,
+    isWrappedEnabled: Boolean,
+    months: List<MonthlyListenStats>,
+    onRefreshDiscover: () -> Unit,
     onTrackClick: (Track, List<Track>) -> Unit,
-    onFavoriteToggle: (Track) -> Unit,
-    onNavigateToLibrary: () -> Unit,
-    onNavigateToRadio: () -> Unit,
-    modifier: Modifier = Modifier
+    onToggleFavorite: (Track) -> Unit,
+    onPlayNext: (Track) -> Unit,
+    onAddToQueue: (Track) -> Unit,
+    onAddToPlaylist: (Track) -> Unit,
+    onDownloadTrack: (Track) -> Unit,
+    onNavigateToArtist: (channelId: String, nameHint: String?) -> Unit,
+    onNavigateToPlaylist: (String) -> Unit,
+    onNavigateToTimeMachine: () -> Unit,
+    onNavigateToWrapped: (Int) -> Unit,
+    onNavigateToSearch: () -> Unit,
+    onNavigateToDownloads: () -> Unit
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 96.dp)
-    ) {
-        // Hero Brand Header
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 20.dp)
-            ) {
-                Text(
-                    text = "MELOS",
-                    style = MaterialTheme.typography.displaySmall,
-                    fontFamily = HelveticaFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    color = MelosCyan
-                )
-                Text(
-                    text = "God-Tier Open-Source Audio Player",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontFamily = HelveticaFontFamily,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+    val today = remember { LocalDate.now() }
+    val wrappedYear = remember(today) { ListeningStatsRepository.annualWrappedYear(today) }
+    val inRecapWindow = remember(today) { ListeningStatsRepository.isAnnualRecapWindow(today) }
+    val latestMonth = months.firstOrNull()
 
-        // Legal Free Music Featured Carousel
-        if (curatedTracks.isNotEmpty()) {
-            item {
-                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        text = "Curated Legal & Public Domain",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontFamily = HelveticaFontFamily,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                        text = "Melos",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        text = "Zero ads • CC0 & Public Domain • Lawfully streamable and downloadable",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
-                    )
+                    if (isOfflineMode) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.CloudOff, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Text("Offline", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            },
+            actions = {
+                IconButton(onClick = onNavigateToSearch) {
+                    Icon(Icons.Default.Search, contentDescription = "Search")
+                }
+                IconButton(onClick = onNavigateToTimeMachine) {
+                    Icon(Icons.Default.Insights, contentDescription = "Listening Stats")
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background
+            )
+        )
 
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 140.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (isOfflineMode) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
                     ) {
-                        items(curatedTracks) { track ->
-                            FeaturedTrackCard(
-                                track = track,
-                                onClick = { onTrackClick(track, curatedTracks) }
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Offline Mode Active", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Showing downloaded and local library tracks.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            OutlinedButton(onClick = onNavigateToDownloads) {
+                                Text("Downloads")
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // Recently Played or Favorites
-        val displayTracks = if (recentTracks.isNotEmpty()) recentTracks else curatedTracks
-        val sectionTitle = if (recentTracks.isNotEmpty()) "Recently Played" else "Explore Masterpieces"
+            if (isWrappedEnabled && latestMonth != null) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MelosCyan.copy(alpha = 0.12f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MelosCyan)
+                                Text(
+                                    text = if (inRecapWindow) "$wrappedYear Wrapped Ready" else "Your Monthly Recap",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            val topTrack = latestMonth.songs.firstOrNull()
+                            Text(
+                                text = "${latestMonth.displayMinutes} min in ${latestMonth.monthKey}" +
+                                    (topTrack?.let { " • Top song: ${it.title}" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = onNavigateToTimeMachine) {
+                                    Text("Time Machine")
+                                }
+                                Button(onClick = { onNavigateToWrapped(wrappedYear) }) {
+                                    Text("Open Wrapped")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
-        item {
-            Text(
-                text = sectionTitle,
-                style = MaterialTheme.typography.titleLarge,
-                fontFamily = HelveticaFontFamily,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp)
-            )
-        }
+            if (pinnedPlaylists.isNotEmpty()) {
+                item {
+                    SectionHeader(title = "Pinned Playlists")
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(pinnedPlaylists, key = { it.id }) { playlist ->
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                ),
+                                modifier = Modifier
+                                    .width(154.dp)
+                                    .clickable { onNavigateToPlaylist(playlist.id) }
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(104.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surface),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (!playlist.artworkUri.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = playlist.artworkUri,
+                                                contentDescription = playlist.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.matchParentSize()
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.QueueMusic,
+                                                contentDescription = null,
+                                                tint = MelosCyan,
+                                                modifier = Modifier.size(34.dp)
+                                            )
+                                        }
+                                        Icon(
+                                            Icons.Default.PushPin,
+                                            contentDescription = "Pinned",
+                                            tint = MelosCyan,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .size(16.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = playlist.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${playlist.trackCount} tracks",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
-        items(displayTracks.take(15)) { track ->
-            TrackListItem(
-                track = track,
-                isCurrentTrack = track.id == currentTrackId,
-                isPlaying = isPlaying && track.id == currentTrackId,
-                onClick = { onTrackClick(track, displayTracks) },
-                onFavoriteToggle = { onFavoriteToggle(track) }
-            )
+            if (recentlyPlayed.isNotEmpty()) {
+                item {
+                    SectionHeader(title = "Jump Back In")
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(recentlyPlayed.take(12), key = { it.id }) { track ->
+                            Column(
+                                modifier = Modifier
+                                    .width(126.dp)
+                                    .clickable { onTrackClick(track, recentlyPlayed) }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(126.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (track.artworkUri != null) {
+                                        AsyncImage(
+                                            model = track.artworkUri,
+                                            contentDescription = track.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.matchParentSize()
+                                        )
+                                    } else {
+                                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = MelosCyan)
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = track.title,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = track.artist,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!isOfflineMode) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Suggested Online Tracks",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (isDiscoverLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MelosCyan)
+                        } else {
+                            AssistChip(
+                                onClick = onRefreshDiscover,
+                                label = { Text("Refresh") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (discoverTracks.isNotEmpty()) {
+                    items(discoverTracks.take(10), key = { "disc_${it.id}" }) { track ->
+                        TrackListItem(
+                            track = track,
+                            isPlaying = playbackState.currentTrack?.id == track.id,
+                            onClick = { onTrackClick(track, discoverTracks) },
+                            onFavoriteClick = { onToggleFavorite(track) },
+                            onPlayNext = { onPlayNext(track) },
+                            onAddToQueue = { onAddToQueue(track) },
+                            onAddToPlaylist = { onAddToPlaylist(track) },
+                            onDownload = { onDownloadTrack(track) },
+                            onGoToArtist = track.channelId?.let { cid ->
+                                { onNavigateToArtist(cid, track.artist) }
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (curatedTracks.isNotEmpty()) {
+                item {
+                    SectionHeader(title = "Featured Open & Creative Commons")
+                }
+                items(curatedTracks.take(12), key = { "curated_${it.id}" }) { track ->
+                    TrackListItem(
+                        track = track,
+                        isPlaying = playbackState.currentTrack?.id == track.id,
+                        onClick = { onTrackClick(track, curatedTracks) },
+                        onFavoriteClick = { onToggleFavorite(track) },
+                        onPlayNext = { onPlayNext(track) },
+                        onAddToQueue = { onAddToQueue(track) },
+                        onAddToPlaylist = { onAddToPlaylist(track) },
+                        onDownload = { onDownloadTrack(track) },
+                        onGoToArtist = track.channelId?.let { cid ->
+                            { onNavigateToArtist(cid, track.artist) }
+                        }
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-fun FeaturedTrackCard(
-    track: Track,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier
-            .width(170.dp)
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MelosDarkSurfaceCard)
-    ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.DarkGray.copy(alpha = 0.4f)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (track.artworkUri != null) {
-                    AsyncImage(
-                        model = track.artworkUri,
-                        contentDescription = track.title,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.MusicNote,
-                        contentDescription = null,
-                        tint = MelosCyan,
-                        modifier = Modifier.size(40.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.titleSmall,
-                fontFamily = HelveticaFontFamily,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Text(
-                text = track.artist,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = HelveticaFontFamily,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            SourceQualityBadge(quality = track.audioQuality, sourceType = track.sourceType)
-        }
-    }
+private fun SectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+    )
 }

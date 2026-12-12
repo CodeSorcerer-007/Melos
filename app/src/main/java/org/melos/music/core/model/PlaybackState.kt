@@ -23,5 +23,9 @@ data class MelosPlaybackState(
     val abRepeatA: Long? = null,
     val abRepeatB: Long? = null,
     val sleepTimerRemainingSeconds: Long? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val activeSponsorSegments: List<SponsorSegment> = emptyList(),
+    val isSponsorBlockEnabled: Boolean = true,
+    val isAutoPickEnabled: Boolean = true,
+    val lastSkippedSponsorLabel: String? = null
 )
