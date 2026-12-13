@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="releases/Melos-v1.0.0-release.apk"><img src="https://img.shields.io/badge/Download-Release%20APK%20(v1.0.0%20%E2%80%A2%203.15%20MB)-7631F6?style=for-the-badge&logo=android&logoColor=white" alt="Download Melos Release APK" /></a>
+  <a href="https://github.com/CodeSorcerer-007/Melos/releases/download/v1.0.1/Melos-v1.0.1-release.apk"><img src="https://img.shields.io/badge/Download-Release%20APK%20(v1.0.1%20%E2%80%A2%203.15%20MB)-7631F6?style=for-the-badge&logo=android&logoColor=white" alt="Download Melos Release APK" /></a>
 </p>
 
 <p align="center">
