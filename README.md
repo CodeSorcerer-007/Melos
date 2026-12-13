@@ -9,6 +9,10 @@
 </p>
 
 <p align="center">
+  <a href="releases/Melos-v1.0.0-release.apk"><img src="https://img.shields.io/badge/Download-Release%20APK%20(v1.0.0%20%E2%80%A2%203.15%20MB)-7631F6?style=for-the-badge&logo=android&logoColor=white" alt="Download Melos Release APK" /></a>
+</p>
+
+<p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026--35)-7631F6?style=flat-square&logo=android&logoColor=white" alt="Android API 26-35" />
   <img src="https://img.shields.io/badge/Kotlin-2.x-8A3FF9?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.x" />
   <img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-AC71FB?style=flat-square" alt="Jetpack Compose Material 3" />

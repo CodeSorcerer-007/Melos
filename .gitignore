@@ -9,6 +9,8 @@
 .cxx
 local.properties
 *.apk
+!releases/
+!releases/*.apk
 app/build
 .kotlin/
 .vscode/
