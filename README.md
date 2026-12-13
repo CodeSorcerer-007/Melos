@@ -20,6 +20,16 @@
 
 Melos delivers local lossless/Hi-Res audio playback, online catalog streaming, synced LRCLIB lyrics, SponsorBlock segment skipping, hardware DSP effects, annual Wrapped recaps, and encrypted LAN sync—with **zero user accounts, zero tracking SDKs, and full Offline Mode isolation**.
 
+## Feature Reel (`/brag`)
+
+<p align="center">
+  <a href="docs/demo/brag.mp4">
+    <img src="docs/demo/brag.jpg" alt="Melos Purple Wave Feature Reel (20s MP4)" width="760" />
+  </a>
+  <br/>
+  <sub><a href="docs/demo/brag.mp4"><strong>Watch Feature Reel (<code>docs/demo/brag.mp4</code> • 1920×1080 • 20s)</strong></a></sub>
+</p>
+
 ## Real Device Screenshots
 
 Captured directly via ADB on a physical **Google Pixel 3a XL (Android 12)** running Melos in **Pure OLED Black** and **Purple Wave Light** themes:
@@ -126,7 +136,7 @@ Captured directly via ADB on a physical **Google Pixel 3a XL (Android 12)** runn
 Set `JAVA_HOME` to JDK 17+ (e.g., Android Studio JBR or Adoptium 17) and run:
 
 ```powershell
-# JVM unit tests (43 tests across audio format, SRP-6a sync, SponsorBlock, lyrics & stats)
+# JVM unit tests (46 tests across InnerTube resolution, audio format, SRP-6a sync, SponsorBlock, lyrics & stats)
 .\gradlew.bat testDebugUnitTest --console=plain
 
 # Android Lint static checks (0 errors)

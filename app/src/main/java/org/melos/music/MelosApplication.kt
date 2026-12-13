@@ -20,6 +20,14 @@ class MelosApplication : Application() {
         container = MelosContainer(this)
 
         applicationScope.launch {
+            val isOffline = runCatching { container.userPreferencesRepository.isOfflineMode.first() }.getOrDefault(false)
+            if (!isOffline) {
+                launch { container.innerTubeClient.warmVisitorData() }
+                container.innerTubeClient.prewarm()
+            }
+        }
+
+        applicationScope.launch {
             container.radioStationRepository.seedCuratedStations()
             // Remove legacy broken catalog URLs or radio stream entries accidentally stored in tracks table
             val trackDao = container.database.trackDao()
@@ -31,12 +39,6 @@ class MelosApplication : Application() {
             val curatedTracks = container.legalCatalogRepository.getPublicDomainClassicalTracks() +
                 container.legalCatalogRepository.getCreativeCommonsFeaturedTracks()
             container.musicRepository.insertOrUpdateTracks(curatedTracks)
-
-            // Pre-warm BotGuard + YouTube Music player config unless Offline Mode is active
-            val isOffline = runCatching { container.userPreferencesRepository.isOfflineMode.first() }.getOrDefault(false)
-            if (!isOffline) {
-                container.innerTubeClient.prewarm()
-            }
             container.localSyncManager.hashCode()
         }
     }

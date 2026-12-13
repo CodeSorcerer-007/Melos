@@ -59,6 +59,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,6 +136,13 @@ fun SearchScreen(
     var onlinePlaylists by searchState.onlinePlaylistsState
     var isSearching by searchState.isSearchingState
 
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    fun dismissKeyboard() {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+
     // Debounced live autocomplete suggestions + instant local search
     LaunchedEffect(query, isOfflineMode) {
         val trimmed = query.trim()
@@ -158,6 +167,7 @@ fun SearchScreen(
     fun executeSearch(targetQuery: String, tab: SearchScopeTab = activeTab) {
         val trimmed = targetQuery.trim()
         if (trimmed.isEmpty()) return
+        dismissKeyboard()
         query = trimmed
         submittedQuery = trimmed
         suggestions = emptyList()
@@ -362,7 +372,10 @@ fun SearchScreen(
                                 TrackListItem(
                                     track = track,
                                     isPlaying = playbackState.currentTrack?.id == track.id,
-                                    onClick = { onTrackClick(track, localTracks) },
+                                    onClick = {
+                                        dismissKeyboard()
+                                        onTrackClick(track, localTracks)
+                                    },
                                     onFavoriteClick = { onToggleFavorite(track) },
                                     onPlayNext = { onPlayNext(track) },
                                     onAddToQueue = { onAddToQueue(track) },
@@ -385,7 +398,10 @@ fun SearchScreen(
                                 TrackListItem(
                                     track = track,
                                     isPlaying = playbackState.currentTrack?.id == track.id,
-                                    onClick = { onTrackClick(track, combined) },
+                                    onClick = {
+                                        dismissKeyboard()
+                                        onTrackClick(track, combined)
+                                    },
                                     onFavoriteClick = { onToggleFavorite(track) },
                                     onPlayNext = { onPlayNext(track) },
                                     onAddToQueue = { onAddToQueue(track) },
@@ -407,7 +423,10 @@ fun SearchScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { onNavigateToAlbum(album) }
+                                        .clickable {
+                                            dismissKeyboard()
+                                            onNavigateToAlbum(album)
+                                        }
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -458,7 +477,10 @@ fun SearchScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { onNavigateToArtist(artist) }
+                                        .clickable {
+                                            dismissKeyboard()
+                                            onNavigateToArtist(artist)
+                                        }
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -499,7 +521,10 @@ fun SearchScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { onNavigateToOnlinePlaylist(pl) }
+                                        .clickable {
+                                            dismissKeyboard()
+                                            onNavigateToOnlinePlaylist(pl)
+                                        }
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {

@@ -1,14 +1,25 @@
 package org.melos.music.core.online
 
 import android.util.Log
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import org.melos.music.core.model.AudioQualityPreference
@@ -19,9 +30,13 @@ import org.melos.music.core.model.OnlineRelease
 import org.melos.music.core.model.OnlineSearchResultBundle
 import org.melos.music.core.model.ResolvedAudioStream
 import org.melos.music.core.model.Track
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Clean-room Kotlin client for YouTube / YouTube Music InnerTube metadata & audio stream resolution.
@@ -33,6 +48,32 @@ class InnerTubeClient(
         .build(),
     private val streamScriptSolver: StreamScriptSolver? = null
 ) {
+    private val resolutionHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(7, TimeUnit.SECONDS)
+            .writeTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(9, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val probeHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(6, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val fastHedgeGuestNames = setOf("VISIONOS", "ANDROID_VR")
+
+    private val recentlyValidatedUrls = ConcurrentHashMap<String, Long>()
+
+    @Volatile
+    private var cachedQuickVisitorData: String? = null
+
+    @Volatile
+    private var cachedQuickVisitorFetchedAtMs: Long = 0L
     private data class ClientProfile(
         val name: String,
         val clientId: String,
@@ -413,22 +454,19 @@ class InnerTubeClient(
 
         var lastReason: String? = null
 
-        // 1. Primary path: WEB_REMIX with BotGuard WebPO + yt.solver AST cipher solving
-        resolveViaWebRemix(videoId, qualityPreference)?.let { resolved ->
-            if (validateStreamUrl(resolved)) {
-                streamCache[cacheKey] = resolved
-                lastFailureReasons.remove(videoId)
-                return@withContext resolved
-            } else {
-                Log.w(TAG, "WEB_REMIX stream URL failed range validation for $videoId")
-            }
+        // 1. Concurrent hedged fast-path: race WEB_REMIX alongside fast direct guest profiles
+        // (VISIONOS / ANDROID_VR) so neither BotGuard initialization nor a stalled endpoint blocks playback.
+        resolveViaFastHedge(videoId, qualityPreference)?.let { resolved ->
+            streamCache[cacheKey] = resolved
+            lastFailureReasons.remove(videoId)
+            return@withContext resolved
         } ?: run {
             lastReason = lastFailureReasons[videoId] ?: lastReason
         }
 
-        // 2. Guest client fallbacks (validated across both initial and >1MB ranges)
-        val visitor = fetchVisitorData()
-        for (profile in streamClientProfiles) {
+        // 2. Remaining guest client fallbacks (ANDROID, IOS) validated across initial and >1MB ranges
+        val visitor = getQuickVisitorData()
+        for (profile in streamClientProfiles.filterNot { it.name in fastHedgeGuestNames }) {
             val payload = profile.payloadBuilder(videoId, visitor)
             val headers = buildMap {
                 put("User-Agent", profile.userAgent)
@@ -437,7 +475,7 @@ class InnerTubeClient(
                 put("Origin", "https://www.youtube.com")
                 if (!visitor.isNullOrBlank()) put("X-Goog-Visitor-Id", visitor)
             }
-            val root = postJson(
+            val root = postJsonCancellable(
                 "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
                 payload,
                 extraHeaders = headers
@@ -664,25 +702,264 @@ class InnerTubeClient(
      * Googlevideo rejects HTTP HEAD with 403 and cuts unauthenticated GVS streams at 1 MB (1,048,576 bytes).
      * Probing small GET ranges at both byte 0 and past 1 MB ensures full-track playback readiness.
      */
-    private fun validateStreamUrl(stream: ResolvedAudioStream): Boolean {
-        if (!probeRange(stream.url, stream.clientHeaders, "bytes=0-1023")) return false
-        if (stream.contentLengthBytes > 1_100_000L) {
-            return probeRange(stream.url, stream.clientHeaders, "bytes=1048576-1049599")
+    private suspend fun resolveViaFastHedge(
+        videoId: String,
+        qualityPreference: AudioQualityPreference
+    ): ResolvedAudioStream? = coroutineScope {
+        val fastGuestProfiles = streamClientProfiles
+            .filter { it.name in fastHedgeGuestNames }
+            .sortedBy { if (it.name == "VISIONOS") 0 else 1 }
+
+        val raceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val parentHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) raceScope.cancel()
         }
-        return true
+        val winner = CompletableDeferred<ResolvedAudioStream?>()
+        val remaining = AtomicInteger(if (fastGuestProfiles.isEmpty()) 1 else 2)
+
+        fun finishBranch(candidate: ResolvedAudioStream?) {
+            if (candidate != null) {
+                winner.complete(candidate)
+            } else if (remaining.decrementAndGet() == 0) {
+                winner.complete(null)
+            }
+        }
+
+        raceScope.launch {
+            val candidate = withTimeoutOrNull(9_000L) {
+                val resolved = resolveViaWebRemix(videoId, qualityPreference) ?: return@withTimeoutOrNull null
+                if (validateStreamUrl(resolved)) {
+                    Log.i(TAG, "Stream resolved via WEB_REMIX for $videoId")
+                    resolved
+                } else {
+                    Log.w(TAG, "WEB_REMIX stream URL failed range validation for $videoId")
+                    null
+                }
+            }
+            finishBranch(candidate)
+        }
+
+        val cachedVisitor = cachedQuickVisitorData?.takeIf {
+            it.isNotBlank() && (System.currentTimeMillis() - cachedQuickVisitorFetchedAtMs) < 30 * 60 * 1000L
+        }
+        raceScope.launch {
+            val visitor = cachedVisitor ?: getQuickVisitorData()
+            if (fastGuestProfiles.isEmpty()) {
+                return@launch
+            }
+            val guestRemaining = AtomicInteger(fastGuestProfiles.size)
+            for (profile in fastGuestProfiles) {
+                raceScope.launch {
+                    val candidate = resolveGuestProfile(profile, videoId, qualityPreference, visitor)
+                    if (candidate != null) {
+                        winner.complete(candidate)
+                    } else if (guestRemaining.decrementAndGet() == 0 && remaining.decrementAndGet() == 0) {
+                        winner.complete(null)
+                    }
+                }
+            }
+        }
+
+        try {
+            winner.await()
+        } finally {
+            parentHandle?.dispose()
+            raceScope.cancel()
+        }
     }
 
-    private fun probeRange(url: String, headers: Map<String, String>, range: String): Boolean {
+    private suspend fun resolveGuestProfile(
+        profile: ClientProfile,
+        videoId: String,
+        qualityPreference: AudioQualityPreference,
+        visitor: String?
+    ): ResolvedAudioStream? {
+        val payload = profile.payloadBuilder(videoId, visitor)
+        val headers = buildMap {
+            put("User-Agent", profile.userAgent)
+            put("X-Youtube-Client-Name", profile.clientId)
+            put("X-Youtube-Client-Version", profile.version)
+            put("Origin", "https://www.youtube.com")
+            if (!visitor.isNullOrBlank()) put("X-Goog-Visitor-Id", visitor)
+        }
+        val root = postJsonCancellable(
+            "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            payload,
+            extraHeaders = headers
+        ) ?: return null
+
+        val playability = root.optJSONObject("playabilityStatus")
+        val status = playability?.optString("status").orEmpty()
+        if (!status.equals("OK", ignoreCase = true)) {
+            val reason = playability?.optString("reason").orEmpty()
+            Log.w(TAG, "Client ${profile.name} rejected $videoId: $status ($reason)")
+            lastFailureReasons[videoId] = if (reason.isNotBlank()) "$status: $reason" else status
+            return null
+        }
+
+        val stream = InnerTubeJsonParser.parsePlayerAudioStreams(root, qualityPreference, headers) ?: return null
+        if (!validateStreamUrl(stream)) {
+            Log.w(TAG, "Client ${profile.name} stream URL failed range validation for $videoId")
+            return null
+        }
+        Log.i(TAG, "Stream resolved via ${profile.name} (${stream.codec} ${stream.bitrateBps / 1000}kbps) for $videoId")
+        return stream
+    }
+
+    suspend fun warmVisitorData(): String? = withContext(Dispatchers.IO) {
+        getQuickVisitorData()
+    }
+
+    private suspend fun getQuickVisitorData(): String? {
+        val now = System.currentTimeMillis()
+        val cached = cachedQuickVisitorData
+        if (!cached.isNullOrBlank() && (now - cachedQuickVisitorFetchedAtMs) < 30 * 60 * 1000L) {
+            return cached
+        }
+        val fetched = withTimeoutOrNull(1_800L) { fetchVisitorDataFast() }
+            ?: withTimeoutOrNull(1_800L) { fetchVisitorData() }
+        if (!fetched.isNullOrBlank()) {
+            cachedQuickVisitorData = fetched
+            cachedQuickVisitorFetchedAtMs = System.currentTimeMillis()
+        }
+        return fetched
+    }
+
+    private suspend fun fetchVisitorDataFast(): String? {
+        val req = Request.Builder()
+            .url("https://www.youtube.com/sw.js_data")
+            .get()
+            .header("User-Agent", WEB_USER_AGENT)
+            .build()
+        return try {
+            executeAwait(resolutionHttpClient, req).use { res ->
+                if (!res.isSuccessful) return null
+                val body = res.body?.string().orEmpty()
+                Regex("\"(Cg[a-zA-Z0-9_%-]{10,})\"").find(body)?.groupValues?.getOrNull(1)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun postJsonCancellable(
+        url: String,
+        payload: JSONObject,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): JSONObject? {
+        val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .post(body)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .header("User-Agent", WEB_USER_AGENT)
+            .header("Origin", "https://www.youtube.com")
+            .header("Referer", "https://www.youtube.com/")
+        extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+
+        return try {
+            executeAwait(resolutionHttpClient, reqBuilder.build()).use { res ->
+                if (!res.isSuccessful) {
+                    Log.w(TAG, "InnerTube HTTP ${res.code} for $url")
+                    return null
+                }
+                val text = res.body?.string().orEmpty()
+                if (text.isBlank()) null else JSONObject(text)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "InnerTube request failed: ${e.message}")
+            null
+        }
+    }
+
+    private suspend fun executeAwait(client: OkHttpClient, request: Request): Response =
+        suspendCancellableCoroutine { cont ->
+            val call = client.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) {
+                        cont.resume(response)
+                    } else {
+                        response.close()
+                    }
+                }
+            })
+        }
+
+    private suspend fun validateStreamUrl(stream: ResolvedAudioStream): Boolean {
+        val now = System.currentTimeMillis()
+        val lastOkAt = recentlyValidatedUrls[stream.url]
+        if (lastOkAt != null && (now - lastOkAt) < 90_000L) {
+            return true
+        }
+
+        val valid = coroutineScope {
+            val t0 = System.currentTimeMillis()
+            val firstDeferred = async {
+                probeRangeCodeCancellable(stream.url, stream.clientHeaders, "bytes=0-1023")
+            }
+            val secondDeferred = if (stream.contentLengthBytes > 1_100_000L) {
+                async {
+                    probeRangeCodeCancellable(stream.url, stream.clientHeaders, "bytes=1048576-1049599")
+                }
+            } else {
+                null
+            }
+
+            val firstCode = firstDeferred.await()
+            if (firstCode !in 200..299 && firstCode != 206) {
+                secondDeferred?.cancel()
+                Log.w(
+                    TAG,
+                    "probeRange 0-1023 failed code=$firstCode (${System.currentTimeMillis() - t0}ms) mime=${stream.mimeType} hasPot=${stream.url.contains("pot=")} hasSig=${stream.url.contains("sig=")} nLen=${InnerTubeJsonParser.extractQueryParam(stream.url, "n")?.length}"
+                )
+                return@coroutineScope false
+            }
+
+            if (secondDeferred != null) {
+                val secondCode = secondDeferred.await()
+                if (secondCode !in 200..299 && secondCode != 206) {
+                    Log.w(
+                        TAG,
+                        "probeRange 1MB+ failed code=$secondCode (${System.currentTimeMillis() - t0}ms) mime=${stream.mimeType} hasPot=${stream.url.contains("pot=")} hasSig=${stream.url.contains("sig=")} nLen=${InnerTubeJsonParser.extractQueryParam(stream.url, "n")?.length}"
+                    )
+                    return@coroutineScope false
+                }
+            }
+            true
+        }
+
+        if (valid) {
+            if (recentlyValidatedUrls.size > 128) recentlyValidatedUrls.clear()
+            recentlyValidatedUrls[stream.url] = System.currentTimeMillis()
+        }
+        return valid
+    }
+
+    private suspend fun probeRangeCodeCancellable(
+        url: String,
+        headers: Map<String, String>,
+        range: String
+    ): Int {
         val reqBuilder = Request.Builder()
             .url(url)
             .get()
             .header("Range", range)
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-        return runCatching {
-            okHttpClient.newCall(reqBuilder.build()).execute().use { res ->
-                res.isSuccessful || res.code == 206
+        return try {
+            executeAwait(probeHttpClient, reqBuilder.build()).use { res ->
+                res.code
             }
-        }.getOrDefault(false)
+        } catch (e: Exception) {
+            Log.w(TAG, "probeRange($range) exception: ${e.javaClass.simpleName}: ${e.message}")
+            -1
+        }
     }
 
     private fun fetchVisitorData(): String? {

@@ -203,4 +203,54 @@ class MelosScreenComponentUiTest {
         rule.onNodeWithContentDescription("Enable Equalizer").assertIsDisplayed().performClick()
         assertEquals(true, enabledState)
     }
+
+    @Test
+    fun nowPlaying_showsLoadingStreamStateWhileConnectingAtZeroPosition() {
+        val loadingTrack = Track(
+            id = "yt_BmRX2g6-iQI",
+            title = "Radhimaa",
+            artist = "Sai Abhyankkar",
+            album = "Think Indie",
+            durationMs = 260_000L,
+            mediaUri = Uri.parse("melos://yt/BmRX2g6-iQI"),
+            sourceType = AudioSourceType.ONLINE_STREAM,
+            externalId = "BmRX2g6-iQI"
+        )
+
+        rule.setContent {
+            MelosTheme(darkTheme = true) {
+                NowPlayingScreen(
+                    playbackState = MelosPlaybackState(
+                        currentTrack = loadingTrack,
+                        isPlaying = true,
+                        isBuffering = true,
+                        currentPositionMs = 0L
+                    ),
+                    onPlayPause = {},
+                    onSkipNext = {},
+                    onSkipPrevious = {},
+                    onSeekTo = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFavorite = {},
+                    onDownloadTrack = {},
+                    onAddToPlaylist = {},
+                    onSetPlaybackSpeed = {},
+                    onSetPitch = {},
+                    onSetSleepTimer = {},
+                    onCancelSleepTimer = {},
+                    onSetAbRepeatA = {},
+                    onSetAbRepeatB = {},
+                    onOpenLyrics = {},
+                    onOpenEqualizer = {},
+                    onOpenQueue = {},
+                    onOpenArtist = { _, _ -> },
+                    onBack = {}
+                )
+            }
+        }
+
+        rule.onNodeWithText("Loading stream…").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Loading stream").assertIsDisplayed()
+    }
 }

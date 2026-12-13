@@ -74,6 +74,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -273,7 +275,11 @@ fun NowPlayingScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Buffering…",
+                                text = if (playbackState.currentPositionMs == 0L && playbackState.isPlaying) {
+                                    "Loading stream…"
+                                } else {
+                                    "Buffering…"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
@@ -458,13 +464,27 @@ fun NowPlayingScreen(
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     shape = CircleShape,
-                    modifier = Modifier.size(68.dp)
+                    modifier = Modifier
+                        .size(68.dp)
+                        .semantics {
+                            if (playbackState.isBuffering && playbackState.currentPositionMs == 0L && playbackState.isPlaying) {
+                                contentDescription = "Loading stream"
+                            }
+                        }
                 ) {
-                    Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = stringResource(if (playbackState.isPlaying) R.string.player_pause else R.string.player_play),
-                        modifier = Modifier.size(36.dp)
-                    )
+                    if (playbackState.isBuffering && playbackState.currentPositionMs == 0L && playbackState.isPlaying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 3.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = stringResource(if (playbackState.isPlaying) R.string.player_pause else R.string.player_play),
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
                 }
                 IconButton(onClick = onSkipNext, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.SkipNext, contentDescription = stringResource(R.string.player_next), modifier = Modifier.size(34.dp))
