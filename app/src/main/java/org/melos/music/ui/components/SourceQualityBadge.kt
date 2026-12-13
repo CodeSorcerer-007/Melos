@@ -15,7 +15,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import org.melos.music.core.model.AudioQuality
 import org.melos.music.core.model.AudioSourceType
-import org.melos.music.ui.theme.MelosCyan
 import org.melos.music.ui.theme.MelosGoldHiRes
 import org.melos.music.ui.theme.MelosGreenLossless
 
@@ -37,9 +36,9 @@ fun SourceQualityBadge(
             MelosGreenLossless
         )
         sourceType == AudioSourceType.PUBLIC_DOMAIN || sourceType == AudioSourceType.CREATIVE_COMMONS -> Triple(
-            MelosCyan.copy(alpha = 0.12f),
-            MelosCyan.copy(alpha = 0.35f),
-            MelosCyan
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+            MaterialTheme.colorScheme.primary
         )
         else -> Triple(
             Color.White.copy(alpha = 0.05f),

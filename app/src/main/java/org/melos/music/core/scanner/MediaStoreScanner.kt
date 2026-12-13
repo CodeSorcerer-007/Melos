@@ -76,14 +76,16 @@ class MediaStoreScanner(private val context: Context) {
                     )
 
                     val isLossless = AudioFormatUtils.isLossless(mimeType, null)
+                    val normalizedCodec = AudioFormatUtils.normalizeCodecLabel(mimeType)
+                    val estimatedBitrate = estimateBitrateBps(size, duration)
 
                     val quality = AudioQuality(
-                        format = mimeType.substringAfter('/').uppercase(),
-                        bitrateBps = if (duration > 0) ((size * 8) / (duration / 1000)).toInt() else 320000,
-                        sampleRateHz = 44100,
-                        bitDepth = if (isLossless) 24 else 16,
+                        format = normalizedCodec,
+                        bitrateBps = estimatedBitrate,
+                        sampleRateHz = 0,
+                        bitDepth = 16,
                         isLossless = isLossless,
-                        isHiRes = isLossless
+                        isHiRes = false
                     )
 
                     tracks.add(
@@ -128,6 +130,7 @@ class MediaStoreScanner(private val context: Context) {
 
             retriever.release()
 
+            val isLossless = AudioFormatUtils.isLossless(mimeType, null)
             Track(
                 id = "external_${uri.hashCode()}",
                 title = title,
@@ -137,13 +140,24 @@ class MediaStoreScanner(private val context: Context) {
                 mediaUri = uri,
                 sourceType = AudioSourceType.LOCAL_STORAGE,
                 audioQuality = AudioQuality(
-                    format = mimeType.substringAfter('/').uppercase(),
-                    bitrateBps = bitrate
+                    format = AudioFormatUtils.normalizeCodecLabel(mimeType),
+                    bitrateBps = bitrate,
+                    sampleRateHz = 0,
+                    bitDepth = 16,
+                    isLossless = isLossless,
+                    isHiRes = false
                 )
             )
         } catch (e: Exception) {
             Log.e("MediaStoreScanner", "Error parsing URI $uri: ${e.message}")
             null
+        }
+    }
+
+    companion object {
+        internal fun estimateBitrateBps(sizeBytes: Long, durationMs: Long): Int {
+            if (sizeBytes <= 0L || durationMs < 100L) return 320_000
+            return ((sizeBytes * 8000L) / durationMs).coerceIn(8_000L, Int.MAX_VALUE.toLong()).toInt()
         }
     }
 }

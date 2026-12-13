@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -47,6 +49,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +60,6 @@ import kotlinx.coroutines.withContext
 import org.melos.music.core.backup.BackupRestoreManager
 import org.melos.music.core.model.AudioQualityPreference
 import org.melos.music.core.repository.UserPreferencesRepository
-import org.melos.music.ui.theme.MelosCyan
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,7 +81,7 @@ fun SettingsScreen(
     val crossfade by preferencesRepository.isCrossfadeEnabled.collectAsState(initial = false)
     val crossfadeSec by preferencesRepository.crossfadeDurationSeconds.collectAsState(initial = 3)
     val replayGain by preferencesRepository.isReplayGainEnabled.collectAsState(initial = true)
-    val wifiOnly by preferencesRepository.isWifiOnlyDownloads.collectAsState(initial = false)
+    val wifiOnly by preferencesRepository.isWifiOnlyDownloads.collectAsState(initial = true)
 
     val audioQuality by preferencesRepository.audioQualityPreference.collectAsState(initial = AudioQualityPreference.HIGH)
     val sponsorBlock by preferencesRepository.isSponsorBlockEnabled.collectAsState(initial = true)
@@ -225,7 +229,7 @@ fun SettingsScreen(
                         )
                         ToggleRow(
                             title = "Crossfade",
-                            subtitle = "Fade volume smoothly near track boundaries",
+                            subtitle = "Fade volume smoothly between sequential tracks",
                             checked = crossfade,
                             onCheckedChange = { scope.launch { preferencesRepository.setCrossfadeEnabled(it) } }
                         )
@@ -254,7 +258,7 @@ fun SettingsScreen(
                         )
                         ToggleRow(
                             title = "Pure OLED Black Theme",
-                            subtitle = "True #000000 dark surface palette",
+                            subtitle = "Dark OLED #000000 theme (turn off for Light theme)",
                             checked = oledDark,
                             onCheckedChange = { scope.launch { preferencesRepository.setOledDarkTheme(it) } }
                         )
@@ -291,7 +295,7 @@ fun SettingsScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("About Melos", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MelosCyan)
+                        Text("About Melos", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         Text(
                             "Native Android Media3 + Jetpack Compose audio player licensed under Apache-2.0. Features local library playback, online discovery/streaming, LRCLIB synced lyrics, SponsorBlock skipping, Time Machine/Wrapped analytics, and encrypted Wi-Fi sync.",
                             style = MaterialTheme.typography.bodySmall,
@@ -310,7 +314,7 @@ private fun SettingsGroupHeader(title: String) {
         text = title,
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
-        color = MelosCyan,
+        color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(top = 6.dp)
     )
 }
@@ -325,11 +329,12 @@ private fun NavRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
             .clickable(onClick = onClick)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = MelosCyan)
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -346,7 +351,17 @@ private fun ToggleRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .toggleable(
+                value = checked,
+                onValueChange = onCheckedChange,
+                role = Role.Switch
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = title
+            },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -354,6 +369,6 @@ private fun ToggleRow(
             Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }

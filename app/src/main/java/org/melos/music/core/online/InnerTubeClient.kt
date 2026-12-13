@@ -419,19 +419,24 @@ class InnerTubeClient(
                 streamCache[cacheKey] = resolved
                 lastFailureReasons.remove(videoId)
                 return@withContext resolved
+            } else {
+                Log.w(TAG, "WEB_REMIX stream URL failed range validation for $videoId")
             }
+        } ?: run {
+            lastReason = lastFailureReasons[videoId] ?: lastReason
         }
 
         // 2. Guest client fallbacks (validated across both initial and >1MB ranges)
+        val visitor = fetchVisitorData()
         for (profile in streamClientProfiles) {
-            val visitor = if (profile.name == "IOS") fetchVisitorData() else null
             val payload = profile.payloadBuilder(videoId, visitor)
-            val headers = mapOf(
-                "User-Agent" to profile.userAgent,
-                "X-Youtube-Client-Name" to profile.clientId,
-                "X-Youtube-Client-Version" to profile.version,
-                "Origin" to "https://www.youtube.com"
-            )
+            val headers = buildMap {
+                put("User-Agent", profile.userAgent)
+                put("X-Youtube-Client-Name", profile.clientId)
+                put("X-Youtube-Client-Version", profile.version)
+                put("Origin", "https://www.youtube.com")
+                if (!visitor.isNullOrBlank()) put("X-Goog-Visitor-Id", visitor)
+            }
             val root = postJson(
                 "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
                 payload,
@@ -440,8 +445,11 @@ class InnerTubeClient(
 
             val status = root.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
             val reason = root.optJSONObject("playabilityStatus")?.optString("reason").orEmpty()
-            if (!status.equals("OK", ignoreCase = true) && reason.isNotBlank()) {
-                lastReason = reason
+            if (!status.equals("OK", ignoreCase = true)) {
+                Log.w(TAG, "Client ${profile.name} rejected $videoId: $status ($reason)")
+                if (reason.isNotBlank() && lastReason.isNullOrBlank()) {
+                    lastReason = reason
+                }
             }
 
             val playbackHeaders = mapOf(
@@ -457,8 +465,9 @@ class InnerTubeClient(
             }
         }
 
-        if (!lastReason.isNullOrBlank()) {
-            lastFailureReasons[videoId] = lastReason
+        val finalReason = lastReason
+        if (!finalReason.isNullOrBlank()) {
+            lastFailureReasons[videoId] = finalReason
         }
         null
     }
@@ -520,15 +529,18 @@ class InnerTubeClient(
 
         val status = root.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
         if (!status.equals("OK", ignoreCase = true)) {
-            root.optJSONObject("playabilityStatus")?.optString("reason")
-                ?.takeIf { it.isNotBlank() }
-                ?.let { lastFailureReasons[videoId] = it }
+            val reason = root.optJSONObject("playabilityStatus")?.optString("reason").orEmpty()
+            Log.w(TAG, "WEB_REMIX rejected $videoId: $status ($reason)")
+            reason.takeIf { it.isNotBlank() }?.let { lastFailureReasons[videoId] = it }
             return null
         }
 
         val candidates = InnerTubeJsonParser.extractPlayerAudioCandidates(root, includeCiphered = true)
         val selected = InnerTubeJsonParser.selectCandidateByQuality(candidates, qualityPreference)
-            ?: return null
+        if (selected == null) {
+            Log.w(TAG, "WEB_REMIX returned no playable audio candidates for $videoId")
+            return null
+        }
 
         var finalUrl = selected.baseUrl
         val needsSolver = !selected.s.isNullOrBlank() || !selected.n.isNullOrBlank()
@@ -539,7 +551,11 @@ class InnerTubeClient(
                 sigChallenges = listOfNotNull(selected.s),
                 nChallenges = listOfNotNull(selected.n),
                 userAgent = WEB_USER_AGENT
-            ) ?: return null
+            )
+            if (solved == null) {
+                Log.w(TAG, "WEB_REMIX yt.solver decipher returned null for $videoId")
+                return null
+            }
 
             if (!selected.s.isNullOrBlank()) {
                 val solvedSig = solved.sigMap[selected.s] ?: return null

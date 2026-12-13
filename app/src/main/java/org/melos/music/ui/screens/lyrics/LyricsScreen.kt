@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -41,7 +42,6 @@ import org.melos.music.core.model.LyricLine
 import org.melos.music.core.model.Lyrics
 import org.melos.music.core.model.Track
 import org.melos.music.ui.components.EmptyStateView
-import org.melos.music.ui.theme.MelosCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,7 +115,7 @@ fun LyricsScreen(
                     .padding(padding),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = MelosCyan)
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
             return@Scaffold
         }
@@ -151,11 +151,12 @@ fun LyricsScreen(
                         text = line.text,
                         fontSize = if (isCurrent) 22.sp else 18.sp,
                         fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isCurrent) MelosCyan else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clickable { onLineClick(line.timestampMs) }
-                            .padding(vertical = 4.dp)
+                            .padding(vertical = 10.dp)
                     )
                 }
             }
@@ -174,7 +175,7 @@ fun LyricsScreen(
                     Text(
                         text = "Plain lyrics (unsynced)",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MelosCyan,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }

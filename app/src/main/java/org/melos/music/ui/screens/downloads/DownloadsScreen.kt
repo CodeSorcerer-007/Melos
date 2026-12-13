@@ -44,7 +44,6 @@ import org.melos.music.core.model.DownloadItem
 import org.melos.music.core.model.DownloadStatus
 import org.melos.music.core.repository.DownloadRepository
 import org.melos.music.ui.components.EmptyStateView
-import org.melos.music.ui.theme.MelosCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,7 +100,7 @@ fun DownloadsScreen(
                 items(activeBatches, key = { "batch_${it.playlistId}" }) { batch ->
                     Card(
                         shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = MelosCyan.copy(alpha = 0.12f))
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(
@@ -112,7 +111,7 @@ fun DownloadsScreen(
                                 Text(
                                     "Batch Download (${batch.completed}/${batch.total})",
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MelosCyan
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                                 IconButton(onClick = { downloadManager.cancelPlaylistDownload(batch.playlistId) }) {
                                     Icon(Icons.Default.Close, contentDescription = "Cancel batch")
@@ -124,7 +123,7 @@ fun DownloadsScreen(
                                     if (batch.total > 0) done.toFloat() / batch.total else 0f
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                                color = MelosCyan
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -167,7 +166,7 @@ fun DownloadsScreen(
                             Spacer(Modifier.width(8.dp))
                             if (item.status == DownloadStatus.COMPLETED) {
                                 IconButton(onClick = { onPlayDownloadedItem(item) }) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = "Play offline", tint = MelosCyan)
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "Play offline", tint = MaterialTheme.colorScheme.primary)
                                 }
                             }
                             IconButton(onClick = { downloadManager.deleteDownloadedTrack(item) }) {
@@ -180,7 +179,7 @@ fun DownloadsScreen(
                             LinearProgressIndicator(
                                 progress = { item.progress.coerceIn(0f, 1f) },
                                 modifier = Modifier.fillMaxWidth(),
-                                color = MelosCyan
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }

@@ -15,6 +15,8 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.ClearAll
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,13 +33,13 @@ import org.melos.music.core.model.MelosPlaybackState
 import org.melos.music.core.model.Track
 import org.melos.music.ui.components.EmptyStateView
 import org.melos.music.ui.components.TrackListItem
-import org.melos.music.ui.theme.MelosCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueScreen(
     playbackState: MelosPlaybackState,
     onSelectTrack: (Track, List<Track>) -> Unit,
+    onMoveItem: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
     onRemoveAt: (Int) -> Unit,
     onClearQueue: () -> Unit,
     onToggleFavorite: (Track) -> Unit,
@@ -104,6 +106,26 @@ fun QueueScreen(
                         onAddToPlaylist = { onAddToPlaylist(track) },
                         modifier = Modifier.weight(1f)
                     )
+                    if (queue.size > 1) {
+                        if (index > 0) {
+                            IconButton(onClick = { onMoveItem(index, index - 1) }) {
+                                Icon(
+                                    Icons.Default.KeyboardArrowUp,
+                                    contentDescription = "Move up",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (index < queue.lastIndex) {
+                            IconButton(onClick = { onMoveItem(index, index + 1) }) {
+                                Icon(
+                                    Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Move down",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                     if (!isCurrent && queue.size > 1) {
                         IconButton(onClick = { onRemoveAt(index) }) {
                             Icon(
@@ -120,7 +142,7 @@ fun QueueScreen(
                             Icon(
                                 Icons.Default.Equalizer,
                                 contentDescription = "Now playing",
-                                tint = MelosCyan,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }

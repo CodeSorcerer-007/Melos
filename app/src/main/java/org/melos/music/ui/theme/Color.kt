@@ -9,12 +9,13 @@ val MelosDarkSurfaceVariant = Color(0xFF16181E)
 val MelosDarkSurfaceCard = Color(0xFF1D2029)
 val MelosDarkBorder = Color(0xFF282C37)
 
-// Brand Accents
-val MelosCyan = Color(0xFF00E5FF)
-val MelosCyanMuted = Color(0xFF00B0FF)
+// Brand Accents (Purple Wave palette from Melos brand artwork)
+val MelosPurpleWave = Color(0xFFAC71FB)
+val MelosPurpleDeep = Color(0xFF8A3FF9)
+val MelosPurpleLightPrimary = Color(0xFF6422D8)
 val MelosGoldHiRes = Color(0xFFFFD700)
 val MelosGreenLossless = Color(0xFF00E676)
-val MelosPurpleAcc = Color(0xFFB388FF)
+val MelosPurpleAcc = Color(0xFFBB87FD)
 
 // Text Colors (Dark Mode)
 val MelosTextPrimaryDark = Color(0xFFF5F7FA)

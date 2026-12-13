@@ -64,7 +64,6 @@ import org.melos.music.core.online.InnerTubeClient
 import org.melos.music.core.repository.MusicRepository
 import org.melos.music.ui.components.EmptyStateView
 import org.melos.music.ui.components.TrackListItem
-import org.melos.music.ui.theme.MelosCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,7 +126,7 @@ fun ArtistDetailScreen(
                     .padding(padding),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = MelosCyan)
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
             return@Scaffold
         }
@@ -192,7 +191,7 @@ fun ArtistDetailScreen(
                                 Icon(
                                     Icons.Default.Person,
                                     contentDescription = null,
-                                    tint = MelosCyan,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(40.dp)
                                 )
                             }
@@ -208,7 +207,7 @@ fun ArtistDetailScreen(
                                 Text(
                                     text = listeners,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MelosCyan
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             currentProfile.description?.takeIf { it.isNotBlank() }?.let { desc ->

@@ -51,13 +51,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import org.melos.music.core.model.AudioSourceType
 import org.melos.music.core.model.MelosPlaybackState
 import org.melos.music.core.model.MonthlyListenStats
 import org.melos.music.core.model.Playlist
 import org.melos.music.core.model.Track
 import org.melos.music.core.stats.ListeningStatsRepository
 import org.melos.music.ui.components.TrackListItem
-import org.melos.music.ui.theme.MelosCyan
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,6 +90,20 @@ fun HomeScreen(
     val wrappedYear = remember(today) { ListeningStatsRepository.annualWrappedYear(today) }
     val inRecapWindow = remember(today) { ListeningStatsRepository.isAnnualRecapWindow(today) }
     val latestMonth = months.firstOrNull()
+    val visibleRecent = remember(recentlyPlayed, isOfflineMode) {
+        if (isOfflineMode) {
+            recentlyPlayed.filter { it.sourceType == AudioSourceType.LOCAL_STORAGE || it.localFileUri != null }
+        } else {
+            recentlyPlayed
+        }
+    }
+    val visibleCurated = remember(curatedTracks, isOfflineMode) {
+        if (isOfflineMode) {
+            curatedTracks.filter { it.localFileUri != null }
+        } else {
+            curatedTracks
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -173,7 +187,7 @@ fun HomeScreen(
                 item {
                     Card(
                         shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MelosCyan.copy(alpha = 0.12f)),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
@@ -186,7 +200,7 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MelosCyan)
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Text(
                                     text = if (inRecapWindow) "$wrappedYear Wrapped Ready" else "Your Monthly Recap",
                                     style = MaterialTheme.typography.titleMedium,
@@ -252,14 +266,14 @@ fun HomeScreen(
                                             Icon(
                                                 Icons.AutoMirrored.Filled.QueueMusic,
                                                 contentDescription = null,
-                                                tint = MelosCyan,
+                                                tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(34.dp)
                                             )
                                         }
                                         Icon(
                                             Icons.Default.PushPin,
                                             contentDescription = "Pinned",
-                                            tint = MelosCyan,
+                                            tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
                                                 .padding(6.dp)
@@ -286,18 +300,18 @@ fun HomeScreen(
                 }
             }
 
-            if (recentlyPlayed.isNotEmpty()) {
+            if (visibleRecent.isNotEmpty()) {
                 item {
                     SectionHeader(title = "Jump Back In")
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(recentlyPlayed.take(12), key = { it.id }) { track ->
+                        items(visibleRecent.take(12), key = { it.id }) { track ->
                             Column(
                                 modifier = Modifier
                                     .width(126.dp)
-                                    .clickable { onTrackClick(track, recentlyPlayed) }
+                                    .clickable { onTrackClick(track, visibleRecent) }
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -314,7 +328,7 @@ fun HomeScreen(
                                             modifier = Modifier.matchParentSize()
                                         )
                                     } else {
-                                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = MelosCyan)
+                                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     }
                                 }
                                 Spacer(Modifier.height(6.dp))
@@ -353,7 +367,7 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold
                         )
                         if (isDiscoverLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MelosCyan)
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
                         } else {
                             AssistChip(
                                 onClick = onRefreshDiscover,
@@ -385,15 +399,15 @@ fun HomeScreen(
                 }
             }
 
-            if (curatedTracks.isNotEmpty()) {
+            if (visibleCurated.isNotEmpty()) {
                 item {
                     SectionHeader(title = "Featured Open & Creative Commons")
                 }
-                items(curatedTracks.take(12), key = { "curated_${it.id}" }) { track ->
+                items(visibleCurated.take(12), key = { "curated_${it.id}" }) { track ->
                     TrackListItem(
                         track = track,
                         isPlaying = playbackState.currentTrack?.id == track.id,
-                        onClick = { onTrackClick(track, curatedTracks) },
+                        onClick = { onTrackClick(track, visibleCurated) },
                         onFavoriteClick = { onToggleFavorite(track) },
                         onPlayNext = { onPlayNext(track) },
                         onAddToQueue = { onAddToQueue(track) },

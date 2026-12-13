@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Allow cleartext streams for public Icecast/Shoutcast radio and local Wi-Fi device sync -->
-    <base-config cleartextTrafficPermitted="true" />
+    <!-- Deny internet cleartext HTTP globally; encrypted LAN sync handles private LAN peers explicitly -->
+    <base-config cleartextTrafficPermitted="false" />
 </network-security-config>

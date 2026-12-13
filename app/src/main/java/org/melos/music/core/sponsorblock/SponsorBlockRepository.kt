@@ -10,8 +10,7 @@ import org.melos.music.core.database.dao.TrackDao
 import org.melos.music.core.model.SponsorSegment
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import kotlin.math.floor
-import kotlin.math.ceil
+import kotlin.math.roundToLong
 
 /**
  * Fetches and caches SponsorBlock skip segments for non-music intervals in streamed/downloaded tracks.
@@ -80,8 +79,8 @@ class SponsorBlockRepository(
                     val obj = array.optJSONObject(i) ?: continue
                     val seg = obj.optJSONArray("segment") ?: continue
                     if (seg.length() < 2) continue
-                    val startMs = floor(seg.optDouble(0, 0.0)).toLong() * 1000L
-                    val endMs = ceil(seg.optDouble(1, 0.0)).toLong() * 1000L
+                    val startMs = (seg.optDouble(0, 0.0) * 1000.0).roundToLong().coerceAtLeast(0L)
+                    val endMs = (seg.optDouble(1, 0.0) * 1000.0).roundToLong()
                     val category = obj.optString("category", "sponsor")
                     if (endMs > startMs) {
                         add(SponsorSegment(startMs, endMs, category))

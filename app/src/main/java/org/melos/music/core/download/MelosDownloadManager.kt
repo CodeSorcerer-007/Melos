@@ -150,7 +150,19 @@ class MelosDownloadManager(
 
     private suspend fun downloadSingleTrack(track: Track, item: DownloadItem): Boolean {
         return try {
-            val wifiOnly = preferencesRepository?.isWifiOnlyDownloads?.first() ?: false
+            val isOfflineMode = preferencesRepository?.isOfflineMode?.first() ?: false
+            if (isOfflineMode) {
+                downloadRepository.updateDownloadProgress(
+                    id = item.id,
+                    downloadedBytes = 0L,
+                    totalBytes = 0L,
+                    status = DownloadStatus.FAILED,
+                    errorMessage = "Offline Mode is enabled"
+                )
+                return false
+            }
+
+            val wifiOnly = preferencesRepository?.isWifiOnlyDownloads?.first() ?: true
             if (wifiOnly && !isOnWifiOrUnmetered()) {
                 downloadRepository.updateDownloadProgress(
                     id = item.id,

@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import org.melos.music.core.common.TimeUtils
 import org.melos.music.core.model.Track
-import org.melos.music.ui.theme.MelosCyan
 
 @Composable
 fun TrackListItem(
@@ -80,7 +79,7 @@ fun TrackListItem(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .background(MelosCyan.copy(alpha = 0.25f)),
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                     contentAlignment = Alignment.Center
                 ) {
                     WaveformVisualizer(isPlaying = true)
@@ -98,7 +97,7 @@ fun TrackListItem(
                 text = track.title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.Medium,
-                color = if (isPlaying) MelosCyan else MaterialTheme.colorScheme.onSurface,
+                color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -111,7 +110,7 @@ fun TrackListItem(
                     Icon(
                         imageVector = Icons.Default.DownloadDone,
                         contentDescription = "Offline",
-                        tint = MelosCyan,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -137,7 +136,7 @@ fun TrackListItem(
                     Icon(
                         imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                         contentDescription = if (track.isFavorite) "Remove favorite" else "Favorite",
-                        tint = if (track.isFavorite) MelosCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (track.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

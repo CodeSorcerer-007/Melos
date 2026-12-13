@@ -2,7 +2,6 @@ package org.melos.music.core.online
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.os.Build
 import android.util.Log
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
@@ -441,13 +440,15 @@ class WebViewJsBridge(
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.blockNetworkLoads = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
                 settings.userAgentString = userAgent
                 addJavascriptInterface(JsCallbackBridge(), "MelosBridge")
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
 
                     override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
-                        Log.w(TAG, "WebView render process gone (didCrash=${if (Build.VERSION.SDK_INT >= 26) detail?.didCrash() else "unknown"})")
+                        Log.w(TAG, "WebView render process gone (didCrash=${detail?.didCrash() ?: "unknown"})")
                         webViewDead = true
                         botGuardExpiresAtMs = 0L
                         solverScriptsLoaded = false

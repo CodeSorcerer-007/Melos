@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import java.util.Locale
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -71,17 +73,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import org.melos.music.R
 import org.melos.music.core.common.AudioFormatUtils
 import org.melos.music.core.common.TimeUtils
 import org.melos.music.core.model.AudioSourceType
 import org.melos.music.core.model.MelosPlaybackState
 import org.melos.music.core.model.RepeatMode
 import org.melos.music.core.model.Track
-import org.melos.music.ui.theme.MelosCyan
 import org.melos.music.ui.theme.MelosGoldHiRes
 import org.melos.music.ui.theme.MelosGreenLossless
 
@@ -138,7 +141,7 @@ fun NowPlayingScreen(
                             Text(
                                 text = "Sleep timer: ${TimeUtils.formatDuration(sec * 1000L)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MelosCyan
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -155,7 +158,7 @@ fun NowPlayingScreen(
                         }
                     }
                     IconButton(onClick = onOpenQueue) {
-                        Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue")
+                        Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = stringResource(R.string.player_queue))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -186,7 +189,8 @@ fun NowPlayingScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.86f)
+                    .fillMaxWidth(0.76f)
+                    .heightIn(max = 310.dp)
                     .aspectRatio(1f)
                     .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
@@ -203,50 +207,60 @@ fun NowPlayingScreen(
                     Icon(
                         imageVector = Icons.Default.MusicNote,
                         contentDescription = null,
-                        tint = MelosCyan,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(84.dp)
                     )
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(14.dp))
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val displayFormat = AudioFormatUtils.normalizeCodecLabel(track.audioQuality.format)
-                val qualityText = buildString {
-                    append(displayFormat)
-                    if (track.audioQuality.bitrateBps > 0 && !track.isLive) {
-                        append(" ${track.audioQuality.bitrateBps / 1000}kbps")
+                val isUnresolvedOnlinePlaceholder = displayFormat.equals("Stream", ignoreCase = true) &&
+                    track.audioQuality.bitrateBps <= 0 &&
+                    track.sourceType == AudioSourceType.ONLINE_STREAM
+                if (!isUnresolvedOnlinePlaceholder) {
+                    val losslessTag = if (track.audioQuality.isHiRes) {
+                        stringResource(R.string.quality_hi_res)
+                    } else {
+                        stringResource(R.string.quality_lossless)
                     }
-                    if (track.audioQuality.isLossless) {
-                        append(" • Lossless")
+                    val qualityText = buildString {
+                        append(displayFormat)
+                        if (track.audioQuality.bitrateBps > 0 && !track.isLive) {
+                            append(" ${track.audioQuality.bitrateBps / 1000}kbps")
+                        }
+                        if (track.audioQuality.isLossless) {
+                            append(" • $losslessTag")
+                        }
                     }
-                }
-                val badgeColor = when {
-                    track.audioQuality.isHiRes -> MelosGoldHiRes
-                    track.audioQuality.isLossless -> MelosGreenLossless
-                    else -> MelosCyan
-                }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = badgeColor.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = qualityText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = badgeColor,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+                    val badgeColor = when {
+                        track.audioQuality.isHiRes -> MelosGoldHiRes
+                        track.audioQuality.isLossless -> MelosGreenLossless
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = badgeColor.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = qualityText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
 
                 if (playbackState.isBuffering) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = MelosCyan.copy(alpha = 0.16f)
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -255,14 +269,14 @@ fun NowPlayingScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(12.dp),
                                 strokeWidth = 2.dp,
-                                color = MelosCyan
+                                color = MaterialTheme.colorScheme.primary
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "Buffering…",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MelosCyan
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -273,12 +287,12 @@ fun NowPlayingScreen(
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     val srcLabel = when (track.sourceType) {
-                        AudioSourceType.LOCAL_STORAGE -> "Local"
-                        AudioSourceType.DOWNLOADED -> "Downloaded"
+                        AudioSourceType.LOCAL_STORAGE -> stringResource(R.string.source_local)
+                        AudioSourceType.DOWNLOADED -> stringResource(R.string.source_download)
                         AudioSourceType.ONLINE_STREAM -> if (track.localFileUri != null) "Offline" else "Stream"
-                        AudioSourceType.INTERNET_RADIO -> "Radio"
-                        AudioSourceType.CREATIVE_COMMONS -> "CC Audio"
-                        AudioSourceType.PUBLIC_DOMAIN -> "Public Domain"
+                        AudioSourceType.INTERNET_RADIO -> stringResource(R.string.source_radio)
+                        AudioSourceType.CREATIVE_COMMONS -> stringResource(R.string.source_creative_commons)
+                        AudioSourceType.PUBLIC_DOMAIN -> stringResource(R.string.source_public_domain)
                     }
                     Text(
                         text = srcLabel,
@@ -290,20 +304,20 @@ fun NowPlayingScreen(
                 if (playbackState.activeSponsorSegments.isNotEmpty() && playbackState.isSponsorBlockEnabled) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = MelosCyan.copy(alpha = 0.14f)
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                     ) {
                         Text(
                             text = playbackState.lastSkippedSponsorLabel
                                 ?: "SponsorBlock: ${playbackState.activeSponsorSegments.size} segment(s)",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MelosCyan,
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -330,7 +344,7 @@ fun NowPlayingScreen(
                     Icon(
                         imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                         contentDescription = "Favorite",
-                        tint = if (track.isFavorite) MelosCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (track.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -398,8 +412,8 @@ fun NowPlayingScreen(
                 },
                 enabled = durationMs > 0L && !track.isLive,
                 colors = SliderDefaults.colors(
-                    thumbColor = MelosCyan,
-                    activeTrackColor = MelosCyan
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = MaterialTheme.colorScheme.primary
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -420,7 +434,7 @@ fun NowPlayingScreen(
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -431,16 +445,16 @@ fun NowPlayingScreen(
                     Icon(
                         Icons.Default.Shuffle,
                         contentDescription = "Shuffle",
-                        tint = if (playbackState.isShuffleEnabled) MelosCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (playbackState.isShuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(onClick = onSkipPrevious, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(34.dp))
+                    Icon(Icons.Default.SkipPrevious, contentDescription = stringResource(R.string.player_previous), modifier = Modifier.size(34.dp))
                 }
                 FilledIconButton(
                     onClick = onPlayPause,
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MelosCyan,
+                        containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     shape = CircleShape,
@@ -448,12 +462,12 @@ fun NowPlayingScreen(
                 ) {
                     Icon(
                         imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                        contentDescription = stringResource(if (playbackState.isPlaying) R.string.player_pause else R.string.player_play),
                         modifier = Modifier.size(36.dp)
                     )
                 }
                 IconButton(onClick = onSkipNext, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "Next", modifier = Modifier.size(34.dp))
+                    Icon(Icons.Default.SkipNext, contentDescription = stringResource(R.string.player_next), modifier = Modifier.size(34.dp))
                 }
                 IconButton(onClick = onCycleRepeat) {
                     val icon = if (playbackState.repeatMode == RepeatMode.ONE) {
@@ -464,12 +478,12 @@ fun NowPlayingScreen(
                     Icon(
                         icon,
                         contentDescription = "Repeat mode",
-                        tint = if (playbackState.repeatMode != RepeatMode.OFF) MelosCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (playbackState.repeatMode != RepeatMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -480,19 +494,22 @@ fun NowPlayingScreen(
                     selected = false,
                     onClick = onOpenLyrics,
                     leadingIcon = { Icon(Icons.Default.Lyrics, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("Lyrics") }
+                    label = { Text(stringResource(R.string.player_lyrics)) },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 )
                 FilterChip(
                     selected = false,
                     onClick = onOpenEqualizer,
                     leadingIcon = { Icon(Icons.Default.Equalizer, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("EQ") }
+                    label = { Text("EQ") },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 )
                 FilterChip(
                     selected = false,
                     onClick = { onAddToPlaylist(track) },
                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("Save") }
+                    label = { Text("Save") },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 )
                 if (track.canDownload || track.isOnlineTrack) {
                     val isDownloaded = track.localFileUri != null
@@ -506,20 +523,23 @@ fun NowPlayingScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                         },
-                        label = { Text(if (isDownloaded) "Offline" else "Download") }
+                        label = { Text(if (isDownloaded) "Offline" else "Download") },
+                        modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
                 FilterChip(
                     selected = playbackState.playbackSpeed != 1.0f || playbackState.pitch != 1.0f,
                     onClick = { showSpeedPitchDialog = true },
                     leadingIcon = { Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("${String.format("%.2fx", playbackState.playbackSpeed)}") }
+                    label = { Text(String.format(Locale.US, "%.2fx", playbackState.playbackSpeed)) },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 )
                 FilterChip(
                     selected = playbackState.sleepTimerRemainingSeconds != null,
                     onClick = { showSleepDialog = true },
                     leadingIcon = { Icon(Icons.Default.Bedtime, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("Sleep") }
+                    label = { Text("Sleep") },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 )
                 FilterChip(
                     selected = playbackState.abRepeatA != null || playbackState.abRepeatB != null,
@@ -545,7 +565,8 @@ fun NowPlayingScreen(
                                 else -> "Clear A-B"
                             }
                         )
-                    }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 )
             }
 
@@ -559,13 +580,13 @@ fun NowPlayingScreen(
             title = { Text("Speed & Pitch") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Playback Speed: ${String.format("%.2fx", playbackState.playbackSpeed)}")
+                    Text("Playback Speed: ${String.format(Locale.US, "%.2fx", playbackState.playbackSpeed)}")
                     Slider(
                         value = playbackState.playbackSpeed,
                         onValueChange = onSetPlaybackSpeed,
                         valueRange = 0.5f..2.0f
                     )
-                    Text("Pitch: ${String.format("%.2fx", playbackState.pitch)}")
+                    Text("Pitch: ${String.format(Locale.US, "%.2fx", playbackState.pitch)}")
                     Slider(
                         value = playbackState.pitch,
                         onValueChange = onSetPitch,
@@ -590,7 +611,7 @@ fun NowPlayingScreen(
     if (showSleepDialog) {
         AlertDialog(
             onDismissRequest = { showSleepDialog = false },
-            title = { Text("Sleep Timer") },
+            title = { Text(stringResource(R.string.player_sleep_timer)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(5, 15, 30, 45, 60).forEach { mins ->

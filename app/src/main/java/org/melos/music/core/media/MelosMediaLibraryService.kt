@@ -5,19 +5,24 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import org.melos.music.MainActivity
 import org.melos.music.MelosApplication
 import org.melos.music.core.model.Track
@@ -25,11 +30,18 @@ import org.melos.music.core.model.Track
 @OptIn(UnstableApi::class)
 class MelosMediaLibraryService : MediaLibraryService() {
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var mediaLibrarySession: MediaLibrarySession? = null
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this)
+                .setChannelId(CHANNEL_ID)
+                .setNotificationId(NOTIFICATION_ID)
+                .build()
+        )
 
         val container = (applicationContext as MelosApplication).container
         val player = container.audioEngine.exoPlayer
@@ -70,28 +82,40 @@ class MelosMediaLibraryService : MediaLibraryService() {
                 pageSize: Int,
                 params: LibraryParams?
             ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
-                val items = when (parentId) {
-                    ROOT_ID -> listOf(
+                if (parentId == ROOT_ID) {
+                    val roots = listOf(
                         browsableFolder(QUEUE_ID, "Now Playing Queue"),
                         browsableFolder(FAVORITES_ID, "Favorites"),
                         browsableFolder(OFFLINE_ID, "Offline Library"),
                         browsableFolder(RECENT_ID, "Recently Played")
                     )
-                    QUEUE_ID -> container.audioEngine.playbackState.value.queue.map { it.toBrowseMediaItem() }
-                    FAVORITES_ID -> runBlocking {
-                        container.musicRepository.observeFavoriteTracks().first().map { it.toBrowseMediaItem() }
-                    }
-                    OFFLINE_ID -> runBlocking {
-                        container.musicRepository.observeDownloadedTracks().first().map { it.toBrowseMediaItem() }
-                    }
-                    RECENT_ID -> runBlocking {
-                        container.musicRepository.observeRecentlyPlayed(30).first().map { it.toBrowseMediaItem() }
-                    }
-                    else -> emptyList()
+                    return Futures.immediateFuture(
+                        LibraryResult.ofItemList(ImmutableList.copyOf(roots), params)
+                    )
                 }
-                return Futures.immediateFuture(
-                    LibraryResult.ofItemList(ImmutableList.copyOf(items), params)
-                )
+                if (parentId == QUEUE_ID) {
+                    val queueItems = container.audioEngine.playbackState.value.queue.map { it.toBrowseMediaItem() }
+                    return Futures.immediateFuture(
+                        LibraryResult.ofItemList(ImmutableList.copyOf(queueItems), params)
+                    )
+                }
+
+                val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+                serviceScope.launch {
+                    val items = runCatching {
+                        when (parentId) {
+                            FAVORITES_ID -> container.musicRepository.observeFavoriteTracks()
+                                .first().map { it.toBrowseMediaItem() }
+                            OFFLINE_ID -> container.musicRepository.observeDownloadedTracks()
+                                .first().map { it.toBrowseMediaItem() }
+                            RECENT_ID -> container.musicRepository.observeRecentlyPlayed(30)
+                                .first().map { it.toBrowseMediaItem() }
+                            else -> emptyList()
+                        }
+                    }.getOrDefault(emptyList())
+                    future.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+                }
+                return future
             }
         }
 
@@ -106,8 +130,8 @@ class MelosMediaLibraryService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
         mediaLibrarySession?.run {
-            player.release()
             release()
             mediaLibrarySession = null
         }
@@ -143,18 +167,16 @@ class MelosMediaLibraryService : MediaLibraryService() {
             .build()
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Melos Playback Channel",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Controls and information for active media playback"
-                setShowBadge(false)
-            }
-            val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Melos Playback Channel",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Controls and information for active media playback"
+            setShowBadge(false)
         }
+        val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        notificationManager.createNotificationChannel(channel)
     }
 
     companion object {

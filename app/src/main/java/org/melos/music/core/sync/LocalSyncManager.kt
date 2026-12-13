@@ -5,6 +5,7 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.util.Log
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,11 +18,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import org.melos.music.core.database.MelosDatabase
 import org.melos.music.core.database.entity.PairedDeviceEntity
@@ -50,9 +49,11 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -71,8 +72,10 @@ class LocalSyncManager(
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Unhandled LAN sync coroutine failure: ${throwable.message}", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     private val _state = MutableStateFlow(
         LocalSyncState(
@@ -85,7 +88,32 @@ class LocalSyncManager(
     private var udpSocket: DatagramSocket? = null
     private var serverJob: Job? = null
     private var discoveryResponderJob: Job? = null
+    @Volatile
     private var activePairingSession: SyncCrypto.SrpServerSession? = null
+    @Volatile
+    private var pairingWindowUntilMs: Long = 0L
+
+    fun openPairingWindow(durationMs: Long = SyncCrypto.SrpServerSession.DEFAULT_PAIRING_TTL_MS) {
+        pairingWindowUntilMs = System.currentTimeMillis() + durationMs
+        _state.update {
+            it.copy(
+                errorMessage = null,
+                statusMessage = "Pairing window open for ${(durationMs / 1000L)}s"
+            )
+        }
+    }
+
+    fun cancelActivePairing() {
+        activePairingSession = null
+        pairingWindowUntilMs = 0L
+        _state.update {
+            it.copy(
+                incomingPairing = null,
+                status = LocalSyncStatus.IDLE,
+                statusMessage = "Pairing cancelled"
+            )
+        }
+    }
 
     init {
         scope.launch {
@@ -159,6 +187,7 @@ class LocalSyncManager(
         httpServerSocket = null
         udpSocket = null
         activePairingSession = null
+        pairingWindowUntilMs = 0L
         _state.update {
             it.copy(
                 isServerRunning = false,
@@ -278,13 +307,15 @@ class LocalSyncManager(
         return@withContext runCatching {
             val myId = _state.value.deviceId.ifBlank { preferencesRepository.getOrCreateLocalSyncDeviceId() }
             val myName = _state.value.deviceName
-            val baseUrl = "http://${device.hostAddress}:${device.port}"
 
             val startBody = JSONObject()
                 .put("clientId", myId)
                 .put("clientName", myName)
-            val challengeResp = postJson("$baseUrl/pair/start", startBody)
+            val challengeResp = postLanJson(device.hostAddress, device.port, "/pair/start", startBody)
                 ?: throw IllegalStateException("Device unreachable")
+            if (!challengeResp.optBoolean("ok", false)) {
+                throw IllegalStateException(challengeResp.optString("error", "Peer rejected pairing"))
+            }
 
             val contextStr = challengeResp.getString("context")
             val srpClient = SyncCrypto.SrpClientSession.create(challengeResp, contextStr, pin)
@@ -292,7 +323,7 @@ class LocalSyncManager(
             val verifyBody = srpClient.proofJson()
                 .put("clientId", myId)
                 .put("clientName", myName)
-            val verifyResp = postJson("$baseUrl/pair/verify", verifyBody)
+            val verifyResp = postLanJson(device.hostAddress, device.port, "/pair/verify", verifyBody)
                 ?: throw IllegalStateException("Pairing verification failed")
 
             if (!verifyResp.optBoolean("ok", false)) {
@@ -359,7 +390,7 @@ class LocalSyncManager(
                 .put("encrypted", SyncCrypto.sealJson(paired.secretBase64, localDoc.toJson(), contextStr))
 
             _state.update { it.copy(stage = LocalSyncStage.EXCHANGING) }
-            val response = postJson("http://${device.hostAddress}:${device.port}/sync", envelope)
+            val response = postLanJson(device.hostAddress, device.port, "/sync", envelope)
                 ?: throw IllegalStateException("Sync request failed")
 
             if (!response.optBoolean("ok", false)) {
@@ -403,42 +434,77 @@ class LocalSyncManager(
     }
 
     private suspend fun handleIncomingConnection(socket: Socket) {
-        socket.use { sock ->
-            sock.soTimeout = 15_000
-            val input = BufferedInputStream(sock.getInputStream())
-            val rawRequest = readHttpRequest(input) ?: return
-            val (method, path, body) = rawRequest
-
-            val responseJson = when {
-                method == "GET" && path == "/ping" -> {
-                    JSONObject()
-                        .put("ok", true)
-                        .put("deviceId", _state.value.deviceId)
-                        .put("name", _state.value.deviceName)
-                        .put("protocolVersion", SyncMergeEngine.PROTOCOL_VERSION)
+        try {
+            socket.use { sock ->
+                sock.soTimeout = 15_000
+                val input = BufferedInputStream(sock.getInputStream())
+                val rawRequest = LanHttpWire.readHttpRequest(input) ?: run {
+                    writeJsonResponse(
+                        sock,
+                        400,
+                        "Bad Request",
+                        JSONObject().put("ok", false).put("error", "Malformed HTTP request")
+                    )
+                    return
                 }
-                method == "POST" && path == "/pair/start" -> handlePairStart(JSONObject(body))
-                method == "POST" && path == "/pair/verify" -> handlePairVerify(JSONObject(body))
-                method == "POST" && path == "/sync" -> handleIncomingSync(JSONObject(body))
-                else -> JSONObject().put("ok", false).put("error", "Unknown endpoint")
-            }
+                val (method, path, body) = rawRequest
 
-            val payload = responseJson.toString().toByteArray(Charsets.UTF_8)
-            val header = (
-                "HTTP/1.1 200 OK\r\n" +
-                    "Content-Type: application/json; charset=utf-8\r\n" +
-                    "Content-Length: ${payload.size}\r\n" +
-                    "Connection: close\r\n\r\n"
-                ).toByteArray(Charsets.US_ASCII)
-            sock.getOutputStream().write(header)
-            sock.getOutputStream().write(payload)
-            sock.getOutputStream().flush()
+                val (statusCode, statusText, responseJson) = try {
+                    when {
+                        method == "GET" && path == "/ping" -> Triple(
+                            200,
+                            "OK",
+                            JSONObject()
+                                .put("ok", true)
+                                .put("deviceId", _state.value.deviceId)
+                                .put("name", _state.value.deviceName)
+                                .put("protocolVersion", SyncMergeEngine.PROTOCOL_VERSION)
+                        )
+                        method == "POST" && path == "/pair/start" -> Triple(200, "OK", handlePairStart(JSONObject(body)))
+                        method == "POST" && path == "/pair/verify" -> Triple(200, "OK", handlePairVerify(JSONObject(body)))
+                        method == "POST" && path == "/sync" -> Triple(200, "OK", handleIncomingSync(JSONObject(body)))
+                        else -> Triple(404, "Not Found", JSONObject().put("ok", false).put("error", "Unknown endpoint"))
+                    }
+                } catch (e: JSONException) {
+                    Triple(400, "Bad Request", JSONObject().put("ok", false).put("error", "Invalid JSON payload"))
+                } catch (e: Exception) {
+                    Log.w(TAG, "LAN sync endpoint error on $path: ${e.message}")
+                    Triple(500, "Internal Server Error", JSONObject().put("ok", false).put("error", "Server error"))
+                }
+
+                writeJsonResponse(sock, statusCode, statusText, responseJson)
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Incoming sync socket closed/failed: ${e.message}")
         }
     }
 
+    private fun writeJsonResponse(sock: Socket, statusCode: Int, statusText: String, json: JSONObject) {
+        val payload = json.toString().toByteArray(Charsets.UTF_8)
+        val header = (
+            "HTTP/1.1 $statusCode $statusText\r\n" +
+                "Content-Type: application/json; charset=utf-8\r\n" +
+                "Content-Length: ${payload.size}\r\n" +
+                "Connection: close\r\n\r\n"
+            ).toByteArray(Charsets.US_ASCII)
+        sock.getOutputStream().write(header)
+        sock.getOutputStream().write(payload)
+        sock.getOutputStream().flush()
+    }
+
     private fun handlePairStart(req: JSONObject): JSONObject {
-        val clientId = req.optString("clientId").ifBlank { return JSONObject().put("ok", false) }
-        val clientName = req.optString("clientName", "Melos Device")
+        val clientId = req.optString("clientId").ifBlank {
+            return JSONObject().put("ok", false).put("error", "Missing clientId")
+        }
+        val now = System.currentTimeMillis()
+        if (now > pairingWindowUntilMs) {
+            return JSONObject().put("ok", false).put("error", "Host device has not enabled pairing mode")
+        }
+        val existing = activePairingSession
+        if (existing != null && !existing.isExpired(now)) {
+            return JSONObject().put("ok", false).put("error", "Another pairing request is already pending")
+        }
+        val clientName = req.optString("clientName", "Melos Device").take(64)
         val contextStr = "$clientId:${_state.value.deviceId}"
         val session = SyncCrypto.SrpServerSession.create(contextStr)
         activePairingSession = session
@@ -448,7 +514,7 @@ class LocalSyncManager(
                 incomingPairing = IncomingPairingInfo(
                     clientName = clientName,
                     pin = session.pin,
-                    expiresAtMs = System.currentTimeMillis() + 120_000L
+                    expiresAtMs = session.expiresAtMs
                 )
             )
         }
@@ -460,8 +526,15 @@ class LocalSyncManager(
     private suspend fun handlePairVerify(req: JSONObject): JSONObject {
         val session = activePairingSession
             ?: return JSONObject().put("ok", false).put("error", "No active pairing request")
-        val clientId = req.optString("clientId")
-        val clientName = req.optString("clientName", "Melos Device")
+        if (session.isExpired()) {
+            activePairingSession = null
+            _state.update { it.copy(incomingPairing = null, status = LocalSyncStatus.IDLE) }
+            return JSONObject().put("ok", false).put("error", "Pairing PIN expired")
+        }
+        val clientId = req.optString("clientId").ifBlank {
+            return JSONObject().put("ok", false).put("error", "Missing clientId")
+        }
+        val clientName = req.optString("clientName", "Melos Device").take(64)
         return runCatching {
             val (secret, serverProof) = session.verifyClientAndDeriveSecret(
                 clientPublicB64 = req.getString("publicKey"),
@@ -476,6 +549,7 @@ class LocalSyncManager(
                 )
             )
             activePairingSession = null
+            pairingWindowUntilMs = 0L
             _state.update {
                 it.copy(
                     status = LocalSyncStatus.SUCCESS,
@@ -826,61 +900,40 @@ class LocalSyncManager(
         )
     }
 
-    private fun postJson(url: String, body: JSONObject): JSONObject? {
-        val req = Request.Builder()
-            .url(url)
-            .post(body.toString().toRequestBody(jsonMediaType))
-            .build()
+    private fun postLanJson(hostAddress: String, port: Int, path: String, body: JSONObject): JSONObject? {
         return runCatching {
-            okHttpClient.newCall(req).execute().use { res ->
-                val text = res.body?.string().orEmpty()
+            val addr = InetAddress.getByName(hostAddress)
+            require(addr.isSiteLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress) {
+                "Refusing LAN sync to non-local host: $hostAddress"
+            }
+            val payloadBytes = body.toString().toByteArray(Charsets.UTF_8)
+            Socket().use { sock ->
+                sock.connect(InetSocketAddress(addr, port), 10_000)
+                sock.soTimeout = 25_000
+                val headers = (
+                    "POST $path HTTP/1.1\r\n" +
+                        "Host: $hostAddress:$port\r\n" +
+                        "Content-Type: application/json; charset=utf-8\r\n" +
+                        "Content-Length: ${payloadBytes.size}\r\n" +
+                        "Connection: close\r\n\r\n"
+                    ).toByteArray(Charsets.US_ASCII)
+                val out = sock.getOutputStream()
+                out.write(headers)
+                out.write(payloadBytes)
+                out.flush()
+
+                val input = BufferedInputStream(sock.getInputStream())
+                val raw = LanHttpWire.readHttpMessage(input) ?: return@runCatching null
+                val text = raw.third
                 if (text.isBlank()) null else JSONObject(text)
             }
+        }.onFailure { err ->
+            Log.w(TAG, "LAN sync POST $path failed: ${err.message}")
         }.getOrNull()
     }
 
-    private fun readHttpRequest(input: BufferedInputStream): Triple<String, String, String>? {
-        val headerBuf = ByteArrayOutputStream()
-        var prev = -1
-        var cur: Int
-        var headerBytes = 0
-        while (input.read().also { cur = it } != -1) {
-            headerBuf.write(cur)
-            headerBytes++
-            if (headerBytes > 32 * 1024) return null
-            val raw = headerBuf.toByteArray()
-            if (raw.size >= 4 &&
-                raw[raw.size - 4] == '\r'.code.toByte() &&
-                raw[raw.size - 3] == '\n'.code.toByte() &&
-                raw[raw.size - 2] == '\r'.code.toByte() &&
-                raw[raw.size - 1] == '\n'.code.toByte()
-            ) {
-                break
-            }
-            prev = cur
-        }
-        val headerStr = String(headerBuf.toByteArray(), Charsets.US_ASCII)
-        val lines = headerStr.split("\r\n")
-        val requestLine = lines.firstOrNull()?.split(" ") ?: return null
-        if (requestLine.size < 2) return null
-        val method = requestLine[0].uppercase()
-        val path = requestLine[1].substringBefore("?")
-
-        val contentLength = lines
-            .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
-            ?.substringAfter(":")?.trim()?.toIntOrNull() ?: 0
-
-        if (contentLength > SyncCrypto.MAX_SYNC_BYTES) return null
-
-        val bodyBytes = ByteArray(contentLength)
-        var offset = 0
-        while (offset < contentLength) {
-            val read = input.read(bodyBytes, offset, contentLength - offset)
-            if (read == -1) break
-            offset += read
-        }
-        return Triple(method, path, String(bodyBytes, 0, offset, Charsets.UTF_8))
-    }
+    internal fun readHttpRequest(input: BufferedInputStream): Triple<String, String, String>? =
+        LanHttpWire.readHttpRequest(input)
 
     private fun getDirectedBroadcastAddresses(): List<InetAddress> {
         val result = mutableListOf<InetAddress>()
@@ -902,5 +955,60 @@ class LocalSyncManager(
     companion object {
         private const val TAG = "MelosLocalSync"
         const val DISCOVERY_PORT = 45454
+    }
+}
+
+internal object LanHttpWire {
+    fun readHttpRequest(input: BufferedInputStream): Triple<String, String, String>? {
+        val msg = readHttpMessage(input) ?: return null
+        val requestLine = msg.first.split(" ")
+        if (requestLine.size < 2) return null
+        val method = requestLine[0].uppercase(Locale.US)
+        val path = requestLine[1].substringBefore("?")
+        return Triple(method, path, msg.third)
+    }
+
+    fun readHttpMessage(input: BufferedInputStream): Triple<String, String, String>? {
+        val headerBuf = ByteArrayOutputStream()
+        var w0 = 0
+        var w1 = 0
+        var w2 = 0
+        var w3 = 0
+        var cur: Int
+        var headerBytes = 0
+        var foundEnd = false
+        while (input.read().also { cur = it } != -1) {
+            headerBuf.write(cur)
+            headerBytes++
+            if (headerBytes > 32 * 1024) return null
+            w0 = w1
+            w1 = w2
+            w2 = w3
+            w3 = cur
+            if (headerBytes >= 4 && w0 == '\r'.code && w1 == '\n'.code && w2 == '\r'.code && w3 == '\n'.code) {
+                foundEnd = true
+                break
+            }
+        }
+        if (!foundEnd) return null
+        val headerStr = String(headerBuf.toByteArray(), Charsets.US_ASCII)
+        val lines = headerStr.split("\r\n")
+        val firstLine = lines.firstOrNull()?.takeIf { it.isNotBlank() } ?: return null
+
+        val contentLength = lines
+            .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+            ?.substringAfter(":")?.trim()?.toIntOrNull() ?: 0
+
+        if (contentLength < 0 || contentLength > SyncCrypto.MAX_SYNC_BYTES) return null
+
+        val bodyBytes = ByteArray(contentLength)
+        var offset = 0
+        while (offset < contentLength) {
+            val read = input.read(bodyBytes, offset, contentLength - offset)
+            if (read == -1) break
+            offset += read
+        }
+        if (offset < contentLength) return null
+        return Triple(firstLine, headerStr, String(bodyBytes, 0, offset, Charsets.UTF_8))
     }
 }

@@ -1,9 +1,11 @@
 package org.melos.music.core.media
 
+import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -20,6 +22,9 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,7 +76,14 @@ class MelosAudioEngine(
     @Volatile
     private var wrappedEnabled: Boolean = true
     @Volatile
+    private var isOfflineMode: Boolean = false
+    @Volatile
     private var retriedTrackId: String? = null
+    @Volatile
+    private var recordedPlayTrackKey: String? = null
+    @Volatile
+    private var lastTransitionWasAuto: Boolean = false
+    private var mediaControllerFuture: ListenableFuture<MediaController>? = null
 
     // Listening stats session state
     private var sessionTrack: Track? = null
@@ -89,6 +101,9 @@ class MelosAudioEngine(
         ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
             val uri = dataSpec.uri
             if (uri.scheme == "melos" && uri.host == "yt") {
+                if (isOfflineMode) {
+                    throw IOException("Offline Mode is enabled. Connect or disable Offline Mode to stream.")
+                }
                 val videoId = uri.lastPathSegment ?: throw IOException("Missing online videoId")
                 val client = innerTubeClient ?: throw IOException("Online streaming client unavailable")
                 val resolved = runBlocking(Dispatchers.IO) {
@@ -122,6 +137,7 @@ class MelosAudioEngine(
                     .build(),
                 true
             )
+            .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build().apply {
                 addListener(this@MelosAudioEngine)
@@ -168,6 +184,9 @@ class MelosAudioEngine(
                 }
             }
             scope.launch {
+                repo.isOfflineMode.collect { isOfflineMode = it }
+            }
+            scope.launch {
                 repo.isWrappedEnabled.collect { wrappedEnabled = it }
             }
             scope.launch {
@@ -178,6 +197,9 @@ class MelosAudioEngine(
             }
             scope.launch {
                 repo.isCrossfadeEnabled.collect { enabled ->
+                    if (!enabled && exoPlayer.volume != 1.0f) {
+                        exoPlayer.volume = 1.0f
+                    }
                     _playbackState.update { it.copy(isCrossfadeEnabled = enabled) }
                 }
             }
@@ -245,8 +267,28 @@ class MelosAudioEngine(
     }
 
     fun playTrack(track: Track, queue: List<Track> = listOf(track)) {
+        if (isOfflineMode && track.localFileUri == null &&
+            (track.sourceType == AudioSourceType.ONLINE_STREAM ||
+                track.sourceType == AudioSourceType.INTERNET_RADIO ||
+                ((track.sourceType == AudioSourceType.PUBLIC_DOMAIN || track.sourceType == AudioSourceType.CREATIVE_COMMONS) &&
+                    track.playbackUri.scheme?.startsWith("http") == true))
+        ) {
+            _playbackState.update {
+                it.copy(
+                    currentTrack = track,
+                    isPlaying = false,
+                    isBuffering = false,
+                    errorMessage = "Offline Mode is enabled. Download tracks or disable Offline Mode to stream."
+                )
+            }
+            return
+        }
+
+        ensureMediaSessionConnected()
         finishCurrentListeningSession()
         retriedTrackId = null
+        recordedPlayTrackKey = null
+        lastTransitionWasAuto = false
         autoPickRequestedForTrackId = null
         lastSkippedSegmentEndMs = -1L
 
@@ -326,8 +368,31 @@ class MelosAudioEngine(
         playTrack(current, listOf(current))
     }
 
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        if (fromIndex == toIndex) return
+        if (fromIndex !in currentQueue.indices || toIndex !in currentQueue.indices) return
+        val moved = currentQueue.removeAt(fromIndex)
+        currentQueue.add(toIndex, moved)
+        exoPlayer.moveMediaItem(fromIndex, toIndex)
+        currentIndex = when {
+            currentIndex == fromIndex -> toIndex
+            fromIndex < currentIndex && toIndex >= currentIndex -> currentIndex - 1
+            fromIndex > currentIndex && toIndex <= currentIndex -> currentIndex + 1
+            else -> currentIndex
+        }
+        _playbackState.update {
+            it.copy(queue = currentQueue.toList(), queueIndex = currentIndex)
+        }
+    }
+
     fun play() {
-        exoPlayer.play()
+        ensureMediaSessionConnected()
+        val current = _playbackState.value.currentTrack
+        if (exoPlayer.playbackState == Player.STATE_IDLE && current != null) {
+            retryCurrent()
+        } else {
+            exoPlayer.play()
+        }
     }
 
     fun pause() {
@@ -345,6 +410,7 @@ class MelosAudioEngine(
 
     fun retryCurrent() {
         val current = _playbackState.value.currentTrack ?: return
+        ensureMediaSessionConnected()
         retriedTrackId = null
         current.externalId?.takeIf { it.isNotBlank() }?.let { innerTubeClient?.invalidateStream(it) }
         val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -509,6 +575,7 @@ class MelosAudioEngine(
         val track = currentQueue.getOrNull(index)
         lastSkippedSegmentEndMs = -1L
         autoPickRequestedForTrackId = null
+        lastTransitionWasAuto = (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
         exoPlayer.volume = 1.0f
 
         _playbackState.update {
@@ -523,6 +590,9 @@ class MelosAudioEngine(
             )
         }
         if (track != null) {
+            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                recordedPlayTrackKey = null
+            }
             onTrackActivated(track)
         }
     }
@@ -530,6 +600,9 @@ class MelosAudioEngine(
     override fun onPlaybackStateChanged(playbackState: Int) {
         when (playbackState) {
             Player.STATE_READY -> {
+                _playbackState.value.currentTrack?.let { readyTrack ->
+                    markTrackPlayConfirmed(readyTrack)
+                }
                 _playbackState.update {
                     it.copy(
                         isBuffering = false,
@@ -588,34 +661,24 @@ class MelosAudioEngine(
 
     private fun buildUserFriendlyErrorMessage(error: PlaybackException, track: Track?): String {
         val causes = generateSequence<Throwable>(error) { it.cause }.toList()
-        val causeMessage = causes.firstNotNullOfOrNull { it.message?.takeIf(String::isNotBlank) }.orEmpty()
-        if (track?.sourceType == AudioSourceType.INTERNET_RADIO) {
-            return "Radio stream is currently offline or unreachable. Try another station."
-        }
-        return when {
-            causeMessage.contains("Age-restricted", ignoreCase = true) ||
-                causeMessage.contains("unavailable", ignoreCase = true) ||
-                causeMessage.contains("private", ignoreCase = true) ||
-                causeMessage.contains("blocked", ignoreCase = true) ||
-                causeMessage.contains("No playable", ignoreCase = true) -> causeMessage
-            causeMessage.contains("403") ->
-                "Stream authorization expired or was denied (HTTP 403). Tap Retry."
-            causeMessage.contains("404") || causeMessage.contains("410") ->
-                "Audio source was not found (HTTP 404). Try another track."
-            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-                causeMessage.contains("UnknownHost", ignoreCase = true) ||
-                causeMessage.contains("ConnectException", ignoreCase = true) ||
-                causeMessage.contains("SocketTimeout", ignoreCase = true) ->
-                "Network connection failed. Check internet and tap Retry."
-            causeMessage.isNotBlank() && !causeMessage.contains("androidx.") -> causeMessage
-            else -> error.localizedMessage ?: "Playback failed. Tap Retry to try again."
-        }
+        return buildUserFriendlyErrorMessage(causes, error.errorCode, error.localizedMessage, track)
     }
 
     private fun onTrackActivated(track: Track) {
         startListeningSession(track)
         loadSponsorSegments(track)
         if (track.sourceType == AudioSourceType.INTERNET_RADIO) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                musicRepository?.insertOrUpdateTracks(listOf(track))
+            }
+        }
+    }
+
+    private fun markTrackPlayConfirmed(track: Track) {
+        if (track.sourceType == AudioSourceType.INTERNET_RADIO) return
+        if (recordedPlayTrackKey == track.id) return
+        recordedPlayTrackKey = track.id
         scope.launch(Dispatchers.IO) {
             runCatching {
                 musicRepository?.insertOrUpdateTracks(listOf(track))
@@ -628,7 +691,7 @@ class MelosAudioEngine(
     private fun loadSponsorSegments(track: Track) {
         sponsorJob?.cancel()
         val videoId = track.externalId
-        if (videoId.isNullOrBlank() || track.isLive || !_playbackState.value.isSponsorBlockEnabled) return
+        if (videoId.isNullOrBlank() || track.isLive || !_playbackState.value.isSponsorBlockEnabled || isOfflineMode) return
         val repo = sponsorBlockRepository ?: return
 
         sponsorJob = scope.launch {
@@ -744,14 +807,19 @@ class MelosAudioEngine(
                         }
                     }
 
-                    // Crossfade volume envelope near end/start of track
-                    if (state.isCrossfadeEnabled && duration > 0L && exoPlayer.hasNextMediaItem()) {
+                    // Crossfade volume envelope near end/start of automatic transitions
+                    if (state.isCrossfadeEnabled && duration > 0L) {
                         val fadeMs = state.crossfadeDurationSeconds * 1000L
                         val remainingMs = duration - currentPos
                         val targetVolume = when {
-                            remainingMs in 1..fadeMs -> (remainingMs.toFloat() / fadeMs.toFloat()).coerceIn(0.1f, 1.0f)
-                            currentPos in 0..fadeMs -> (currentPos.toFloat() / fadeMs.toFloat()).coerceIn(0.15f, 1.0f)
-                            else -> 1.0f
+                            exoPlayer.hasNextMediaItem() && remainingMs in 1..fadeMs ->
+                                (remainingMs.toFloat() / fadeMs.toFloat()).coerceIn(0.1f, 1.0f)
+                            lastTransitionWasAuto && currentPos in 0..fadeMs ->
+                                (currentPos.toFloat() / fadeMs.toFloat()).coerceIn(0.15f, 1.0f)
+                            else -> {
+                                if (currentPos > fadeMs) lastTransitionWasAuto = false
+                                1.0f
+                            }
                         }
                         exoPlayer.volume = targetVolume
                     } else if (exoPlayer.volume != 1.0f) {
@@ -760,7 +828,8 @@ class MelosAudioEngine(
 
                     // Auto-pick related song near end of queue
                     val track = state.currentTrack
-                    if (state.isAutoPickEnabled &&
+                    if (!isOfflineMode &&
+                        state.isAutoPickEnabled &&
                         track != null &&
                         !track.externalId.isNullOrBlank() &&
                         currentIndex == currentQueue.lastIndex &&
@@ -808,8 +877,29 @@ class MelosAudioEngine(
         sleepTimerJob?.cancel()
         sponsorJob?.cancel()
         equalizerEngine.release()
+        mediaControllerFuture?.let { future ->
+            runCatching { MediaController.releaseFuture(future) }
+        }
+        mediaControllerFuture = null
         exoPlayer.removeListener(this)
         exoPlayer.release()
+    }
+
+    private fun ensureMediaSessionConnected() {
+        if (mediaControllerFuture != null) return
+        scope.launch {
+            runCatching {
+                val token = SessionToken(
+                    context,
+                    ComponentName(context, MelosMediaLibraryService::class.java)
+                )
+                val future = MediaController.Builder(context, token).buildAsync()
+                mediaControllerFuture = future
+                future.addListener({}, ContextCompat.getMainExecutor(context))
+            }.onFailure { err ->
+                Log.w(TAG, "Unable to bind MediaLibraryService session: ${err.message}")
+            }
+        }
     }
 
     private fun Track.toMediaItem(): MediaItem {
@@ -829,5 +919,47 @@ class MelosAudioEngine(
 
     companion object {
         private const val TAG = "MelosAudioEngine"
+
+        internal fun buildUserFriendlyErrorMessage(
+            causes: List<Throwable>,
+            errorCode: Int,
+            localizedMessage: String?,
+            track: Track?
+        ): String {
+            if (track?.sourceType == AudioSourceType.INTERNET_RADIO) {
+                return "Radio stream is currently offline or unreachable. Try another station."
+            }
+            val specificMessages = causes
+                .mapNotNull { it.message?.trim()?.takeIf(String::isNotBlank) }
+                .filterNot {
+                    it.equals("Source error", ignoreCase = true) ||
+                        it.startsWith("androidx.")
+                }
+            val causeMessage = specificMessages.lastOrNull()
+                ?: causes.mapNotNull { it.message?.trim()?.takeIf(String::isNotBlank) }.lastOrNull().orEmpty()
+
+            return when {
+                causeMessage.contains("Offline Mode", ignoreCase = true) -> causeMessage
+                causeMessage.contains("Sign in to confirm", ignoreCase = true) ||
+                    causeMessage.contains("not a bot", ignoreCase = true) ->
+                    "YouTube blocked guest playback for this track (bot check). Try another track, radio, or local/offline audio."
+                causeMessage.contains("Age-restricted", ignoreCase = true) ||
+                    causeMessage.contains("unavailable", ignoreCase = true) ||
+                    causeMessage.contains("private", ignoreCase = true) ||
+                    causeMessage.contains("blocked", ignoreCase = true) ||
+                    causeMessage.contains("No playable", ignoreCase = true) -> causeMessage
+                causeMessage.contains("403") ->
+                    "Stream authorization expired or was denied (HTTP 403). Tap Retry."
+                causeMessage.contains("404") || causeMessage.contains("410") ->
+                    "Audio source was not found (HTTP 404). Try another track."
+                errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    causeMessage.contains("UnknownHost", ignoreCase = true) ||
+                    causeMessage.contains("ConnectException", ignoreCase = true) ||
+                    causeMessage.contains("SocketTimeout", ignoreCase = true) ->
+                    "Network connection failed. Check internet and tap Retry."
+                causeMessage.isNotBlank() && !causeMessage.contains("androidx.") -> causeMessage
+                else -> localizedMessage ?: "Playback failed. Tap Retry to try again."
+            }
+        }
     }
 }

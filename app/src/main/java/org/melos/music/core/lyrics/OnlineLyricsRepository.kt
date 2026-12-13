@@ -35,7 +35,11 @@ class OnlineLyricsRepository(
 ) {
     private val memoryCache = ConcurrentHashMap<String, Pair<Long, Lyrics?>>()
 
-    suspend fun getLyricsForTrack(track: Track, forceRefresh: Boolean = false): Lyrics? = withContext(Dispatchers.IO) {
+    suspend fun getLyricsForTrack(
+        track: Track,
+        forceRefresh: Boolean = false,
+        allowNetwork: Boolean = true
+    ): Lyrics? = withContext(Dispatchers.IO) {
         if (track.title.isBlank()) return@withContext null
 
         // Check sidecar .lrc next to local file
@@ -75,6 +79,8 @@ class OnlineLyricsRepository(
                 }
             }
         }
+
+        if (!allowNetwork) return@withContext null
 
         val fetched = searchProviders(variants)
         memoryCache[cacheKey] = System.currentTimeMillis() to fetched.first

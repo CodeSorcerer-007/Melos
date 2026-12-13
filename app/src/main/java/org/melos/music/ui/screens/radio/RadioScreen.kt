@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Radio
@@ -58,7 +59,6 @@ import org.melos.music.core.model.RadioStation
 import org.melos.music.core.repository.RadioStationRepository
 import org.melos.music.ui.components.EmptyStateView
 import org.melos.music.ui.components.WaveformVisualizer
-import org.melos.music.ui.theme.MelosCyan
 import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,6 +66,7 @@ import java.util.UUID
 fun RadioScreen(
     radioStationRepository: RadioStationRepository,
     playbackState: MelosPlaybackState,
+    isOfflineMode: Boolean = false,
     onPlayStation: (RadioStation, List<RadioStation>) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -108,7 +109,7 @@ fun RadioScreen(
                         Icon(
                             imageVector = if (favoritesOnly) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = "Favorites only",
-                            tint = if (favoritesOnly) MelosCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (favoritesOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     IconButton(onClick = { showAddDialog = true }) {
@@ -157,6 +158,27 @@ fun RadioScreen(
                 }
             }
 
+            if (isOfflineMode) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.CloudOff, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            "Offline Mode is active. Live radio streaming is paused until Offline Mode is turned off in Settings.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+
             if (filteredStations.isEmpty()) {
                 EmptyStateView(
                     icon = Icons.Default.Radio,
@@ -175,14 +197,16 @@ fun RadioScreen(
                             shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = if (isCurrent) {
-                                    MelosCyan.copy(alpha = 0.14f)
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                                 }
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onPlayStation(station, filteredStations) }
+                                .clickable(enabled = !isOfflineMode) {
+                                    onPlayStation(station, filteredStations)
+                                }
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
@@ -198,7 +222,7 @@ fun RadioScreen(
                                     if (isCurrent && playbackState.isPlaying) {
                                         WaveformVisualizer(isPlaying = true)
                                     } else {
-                                        Icon(Icons.Default.Radio, contentDescription = null, tint = MelosCyan)
+                                        Icon(Icons.Default.Radio, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     }
                                 }
                                 Spacer(Modifier.width(12.dp))
@@ -207,7 +231,7 @@ fun RadioScreen(
                                         text = station.name,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (isCurrent) MelosCyan else MaterialTheme.colorScheme.onSurface,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -234,7 +258,7 @@ fun RadioScreen(
                                     Icon(
                                         imageVector = if (station.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                                         contentDescription = "Toggle Favorite",
-                                        tint = if (station.isFavorite) MelosCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = if (station.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -287,11 +311,12 @@ fun RadioScreen(
                 }
             },
             confirmButton = {
+                val isHttps = streamUrl.trim().startsWith("https://", ignoreCase = true)
                 Button(
                     onClick = {
                         val trimmedName = name.trim()
                         val trimmedUrl = streamUrl.trim()
-                        if (trimmedName.isNotEmpty() && trimmedUrl.startsWith("http")) {
+                        if (trimmedName.isNotEmpty() && isHttps) {
                             scope.launch {
                                 radioStationRepository.addStation(
                                     RadioStation(
@@ -307,7 +332,7 @@ fun RadioScreen(
                             }
                         }
                     },
-                    enabled = name.isNotBlank() && streamUrl.trim().startsWith("http")
+                    enabled = name.isNotBlank() && isHttps
                 ) { Text("Add") }
             },
             dismissButton = {

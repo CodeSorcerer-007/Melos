@@ -24,8 +24,25 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            val keystorePath = System.getenv("MELOS_KEYSTORE_PATH")
+                ?: project.findProperty("melos.keystore.path") as? String
+            if (!keystorePath.isNullOrBlank()) {
+                val storeFileObj = file(keystorePath)
+                if (storeFileObj.exists()) {
+                    signingConfigs.create("release") {
+                        storeFile = storeFileObj
+                        storePassword = System.getenv("MELOS_KEYSTORE_PASSWORD")
+                            ?: project.findProperty("melos.keystore.password") as? String
+                        keyAlias = System.getenv("MELOS_KEY_ALIAS")
+                            ?: project.findProperty("melos.key.alias") as? String
+                        keyPassword = System.getenv("MELOS_KEY_PASSWORD")
+                            ?: project.findProperty("melos.key.password") as? String
+                    }
+                    signingConfig = signingConfigs.getByName("release")
+                }
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -104,7 +121,7 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.mockk)
     testImplementation(libs.truth)
-    testImplementation("org.json:json:20240303")
+    testImplementation(libs.org.json)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

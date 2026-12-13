@@ -47,7 +47,6 @@ import org.melos.music.core.online.InnerTubeClient
 import org.melos.music.core.playlist.CsvImportResult
 import org.melos.music.core.playlist.CsvPlaylistImporter
 import org.melos.music.core.repository.PlaylistRepository
-import org.melos.music.ui.theme.MelosCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,7 +125,7 @@ fun ImportSpotifyPlaylistScreen(
                         text = "How CSV Import Works",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = MelosCyan
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Text(
                         text = "Export your Spotify playlist via Exportify (or any CSV with Track Name + Artist Name columns), select the file below, and Melos will match each track for streaming & offline playback.",
@@ -173,14 +172,14 @@ fun ImportSpotifyPlaylistScreen(
                     "Detected ${parsedEntries.size} tracks ready to match."
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = if (parsedEntries.isNotEmpty()) MelosCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (parsedEntries.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             if (isImporting) {
                 LinearProgressIndicator(
                     progress = { if (totalCount > 0) processedCount.toFloat() / totalCount else 0f },
                     modifier = Modifier.fillMaxWidth(),
-                    color = MelosCyan
+                    color = MaterialTheme.colorScheme.primary
                 )
                 Text(
                     text = "Matching tracks: $processedCount / $totalCount",
@@ -198,7 +197,7 @@ fun ImportSpotifyPlaylistScreen(
 
             if (result != null) {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = MelosCyan.copy(alpha = 0.12f))
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(

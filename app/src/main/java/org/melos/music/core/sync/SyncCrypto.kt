@@ -93,6 +93,7 @@ object SyncCrypto {
     class SrpServerSession private constructor(
         val pin: String,
         val context: String,
+        val expiresAtMs: Long,
         private val salt: ByteArray,
         private val verifier: BigInteger,
         private val bPrivate: BigInteger,
@@ -100,11 +101,18 @@ object SyncCrypto {
     ) {
         private var consumed = false
 
+        fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs > expiresAtMs
+
         fun challengeJson(): JSONObject = JSONObject()
             .put("publicKey", Base64.getEncoder().encodeToString(bPublic.toByteArray()))
             .put("salt", Base64.getEncoder().encodeToString(salt))
 
-        fun verifyClientAndDeriveSecret(clientPublicB64: String, clientProofB64: String): Pair<String, String> {
+        fun verifyClientAndDeriveSecret(
+            clientPublicB64: String,
+            clientProofB64: String,
+            nowMs: Long = System.currentTimeMillis()
+        ): Pair<String, String> {
+            check(!isExpired(nowMs)) { "Pairing session expired" }
             check(!consumed) { "Pairing challenge already consumed" }
             consumed = true
 
@@ -140,7 +148,9 @@ object SyncCrypto {
         }
 
         companion object {
-            fun create(context: String): SrpServerSession {
+            const val DEFAULT_PAIRING_TTL_MS = 120_000L
+
+            fun create(context: String, ttlMs: Long = DEFAULT_PAIRING_TTL_MS): SrpServerSession {
                 val pin = generateSixDigitPin()
                 val salt = ByteArray(16).also { random.nextBytes(it) }
                 val x = computeUserHashX(salt, context, pin)
@@ -148,7 +158,8 @@ object SyncCrypto {
                 val k = computeMultiplierK()
                 val bPrivate = BigInteger(256, random)
                 val bPublic = (k * verifier + GENERATOR.modPow(bPrivate, PRIME_N)).mod(PRIME_N)
-                return SrpServerSession(pin, context, salt, verifier, bPrivate, bPublic)
+                val expiresAt = System.currentTimeMillis() + ttlMs
+                return SrpServerSession(pin, context, expiresAt, salt, verifier, bPrivate, bPublic)
             }
         }
     }

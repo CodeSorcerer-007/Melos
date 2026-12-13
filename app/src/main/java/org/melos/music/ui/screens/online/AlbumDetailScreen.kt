@@ -64,7 +64,6 @@ import org.melos.music.core.repository.MusicRepository
 import org.melos.music.core.repository.PlaylistRepository
 import org.melos.music.ui.components.EmptyStateView
 import org.melos.music.ui.components.TrackListItem
-import org.melos.music.ui.theme.MelosCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -128,7 +127,7 @@ fun AlbumDetailScreen(
                     .padding(padding),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = MelosCyan)
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
             return@Scaffold
         }
@@ -197,7 +196,7 @@ fun AlbumDetailScreen(
                                 Text(
                                     text = artistName,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = MelosCyan,
+                                    color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.clickable(enabled = !currentRelease.artistId.isNullOrBlank()) {
                                         currentRelease.artistId?.let { cid -> onNavigateToArtist(cid, artistName) }
                                     }

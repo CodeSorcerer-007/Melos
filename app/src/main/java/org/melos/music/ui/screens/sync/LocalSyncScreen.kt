@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -49,6 +51,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,7 +65,6 @@ import org.melos.music.core.model.LocalSyncStatus
 import org.melos.music.core.model.SyncCategory
 import org.melos.music.core.repository.UserPreferencesRepository
 import org.melos.music.core.sync.LocalSyncManager
-import org.melos.music.ui.theme.MelosCyan
 import java.text.DateFormat
 import java.util.Date
 
@@ -112,7 +116,19 @@ fun LocalSyncScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .toggleable(
+                                    value = syncState.isEnabled,
+                                    onValueChange = { enabled ->
+                                        scope.launch { localSyncManager.setEnabled(enabled) }
+                                    },
+                                    role = Role.Switch
+                                )
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = "Enable Local Sync Server"
+                                },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -121,7 +137,7 @@ fun LocalSyncScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.WifiTethering, contentDescription = null, tint = MelosCyan)
+                                Icon(Icons.Default.WifiTethering, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Column {
                                     Text(
                                         text = "Enable Local Sync Server",
@@ -137,17 +153,24 @@ fun LocalSyncScreen(
                             }
                             Switch(
                                 checked = syncState.isEnabled,
-                                onCheckedChange = { enabled ->
-                                    scope.launch { localSyncManager.setEnabled(enabled) }
-                                }
+                                onCheckedChange = null
                             )
+                        }
+
+                        if (syncState.isEnabled) {
+                            OutlinedButton(
+                                onClick = { localSyncManager.openPairingWindow() },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Allow New Device Pairing (2 min)")
+                            }
                         }
 
                         syncState.statusMessage?.let { msg ->
                             Text(
                                 text = msg,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MelosCyan
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                         syncState.errorMessage?.let { err ->
@@ -165,7 +188,7 @@ fun LocalSyncScreen(
                 item {
                     Card(
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MelosCyan.copy(alpha = 0.16f))
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
                     ) {
                         Column(
                             modifier = Modifier
@@ -189,9 +212,12 @@ fun LocalSyncScreen(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 32.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MelosCyan,
+                                color = MaterialTheme.colorScheme.primary,
                                 letterSpacing = 6.sp
                             )
+                            TextButton(onClick = { localSyncManager.cancelActivePairing() }) {
+                                Text("Cancel Pairing")
+                            }
                         }
                     }
                 }
@@ -245,7 +271,7 @@ fun LocalSyncScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.Devices, contentDescription = null, tint = MelosCyan)
+                                Icon(Icons.Default.Devices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Column {
                                     Text(device.name, fontWeight = FontWeight.SemiBold)
                                     Text(
@@ -295,19 +321,29 @@ fun LocalSyncScreen(
             items(SyncCategory.entries, key = { it.name }) { category ->
                 val checked = category in selectedCategories
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = checked,
+                            onValueChange = { isChecked ->
+                                val updated = if (isChecked) {
+                                    selectedCategories + category
+                                } else {
+                                    selectedCategories - category
+                                }
+                                scope.launch { preferencesRepository.setLocalSyncCategories(updated) }
+                            },
+                            role = Role.Checkbox
+                        )
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = category.label
+                        },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox(
                         checked = checked,
-                        onCheckedChange = { isChecked ->
-                            val updated = if (isChecked) {
-                                selectedCategories + category
-                            } else {
-                                selectedCategories - category
-                            }
-                            scope.launch { preferencesRepository.setLocalSyncCategories(updated) }
-                        }
+                        onCheckedChange = null
                     )
                     Text(
                         text = category.label,

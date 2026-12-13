@@ -84,7 +84,6 @@ import org.melos.music.core.repository.MusicRepository
 import org.melos.music.core.repository.PlaylistRepository
 import org.melos.music.ui.components.EmptyStateView
 import org.melos.music.ui.components.TrackListItem
-import org.melos.music.ui.theme.MelosCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -359,7 +358,7 @@ fun LibraryScreen(
                                                 Icon(
                                                     Icons.AutoMirrored.Filled.QueueMusic,
                                                     contentDescription = null,
-                                                    tint = MelosCyan
+                                                    tint = MaterialTheme.colorScheme.primary
                                                 )
                                             }
                                         }
@@ -381,7 +380,7 @@ fun LibraryScreen(
                                                     Icon(
                                                         Icons.Default.PushPin,
                                                         contentDescription = "Pinned",
-                                                        tint = MelosCyan,
+                                                        tint = MaterialTheme.colorScheme.primary,
                                                         modifier = Modifier.size(15.dp)
                                                     )
                                                 }

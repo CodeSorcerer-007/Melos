@@ -13,11 +13,11 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 private val DarkColorScheme = darkColorScheme(
-    primary = MelosCyan,
+    primary = MelosPurpleWave,
     onPrimary = MelosOledBlack,
     primaryContainer = MelosDarkSurfaceVariant,
-    onPrimaryContainer = MelosCyan,
-    secondary = MelosCyanMuted,
+    onPrimaryContainer = MelosPurpleWave,
+    secondary = MelosPurpleDeep,
     onSecondary = MelosOledBlack,
     background = MelosOledBlack,
     onBackground = MelosTextPrimaryDark,
@@ -30,11 +30,11 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = MelosCyanMuted,
+    primary = MelosPurpleLightPrimary,
     onPrimary = MelosLightSurface,
     primaryContainer = MelosLightSurfaceVariant,
     onPrimaryContainer = MelosTextPrimaryLight,
-    secondary = MelosCyan,
+    secondary = MelosPurpleLightPrimary,
     onSecondary = MelosLightSurface,
     background = MelosLightBackground,
     onBackground = MelosTextPrimaryLight,

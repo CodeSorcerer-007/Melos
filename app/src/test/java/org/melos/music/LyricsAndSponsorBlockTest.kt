@@ -94,8 +94,8 @@ class LyricsAndSponsorBlockTest {
 
         val parsed = SponsorBlockRepository.parseAndMergeSegments(raw)
         assertEquals(2, parsed.size)
-        assertEquals(SponsorSegment(10_000L, 23_000L, "intro"), parsed[0])
-        assertEquals(SponsorSegment(45_000L, 49_000L, "outro"), parsed[1])
+        assertEquals(SponsorSegment(10_800L, 22_400L, "intro"), parsed[0])
+        assertEquals(SponsorSegment(45_000L, 48_100L, "outro"), parsed[1])
 
         val serialized = SponsorBlockRepository.serializeSegments(parsed)
         val restored = SponsorBlockRepository.deserializeSegments(serialized)

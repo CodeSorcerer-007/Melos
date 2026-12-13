@@ -85,7 +85,6 @@ import org.melos.music.core.repository.MusicRepository
 import org.melos.music.core.repository.PlaylistRepository
 import org.melos.music.ui.components.EmptyStateView
 import org.melos.music.ui.components.TrackListItem
-import org.melos.music.ui.theme.MelosCyan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -217,7 +216,7 @@ fun PlaylistDetailScreen(
                             Icon(
                                 imageVector = Icons.Default.PushPin,
                                 contentDescription = "Pin playlist",
-                                tint = if (localPlaylist?.isPinned == true) MelosCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = if (localPlaylist?.isPinned == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         IconButton(onClick = { showRenameDialog = true }) {
@@ -261,7 +260,7 @@ fun PlaylistDetailScreen(
                     .padding(padding),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = MelosCyan)
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
             return@Scaffold
         }
@@ -318,7 +317,7 @@ fun PlaylistDetailScreen(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
                                     contentDescription = null,
-                                    tint = MelosCyan,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(40.dp)
                                 )
                             }
@@ -348,7 +347,7 @@ fun PlaylistDetailScreen(
                                 Text(
                                     text = "Folder: $folderName",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MelosCyan
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -450,7 +449,7 @@ fun PlaylistDetailScreen(
                                     if (dlProgress.total > 0) done.toFloat() / dlProgress.total else 0f
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                                color = MelosCyan
+                                color = MaterialTheme.colorScheme.primary
                             )
                             Text(
                                 text = "Downloaded ${dlProgress.completed} of ${dlProgress.total}" +
@@ -617,7 +616,7 @@ fun PlaylistDetailScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (localPlaylist?.folderId == null) MelosCyan.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (localPlaylist?.folderId == null) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
@@ -638,7 +637,7 @@ fun PlaylistDetailScreen(
                         val selected = localPlaylist?.folderId == folder.id
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (selected) MelosCyan.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                            color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {

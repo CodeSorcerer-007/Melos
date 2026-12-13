@@ -25,12 +25,12 @@ import org.melos.music.core.model.Track
 @Composable
 fun TrackOverflowMenu(
     track: Track,
+    modifier: Modifier = Modifier,
     onPlayNext: (() -> Unit)? = null,
     onAddToQueue: (() -> Unit)? = null,
     onAddToPlaylist: (() -> Unit)? = null,
     onDownload: (() -> Unit)? = null,
-    onGoToArtist: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    onGoToArtist: (() -> Unit)? = null
 ) {
     val hasAnyAction = onPlayNext != null ||
         onAddToQueue != null ||

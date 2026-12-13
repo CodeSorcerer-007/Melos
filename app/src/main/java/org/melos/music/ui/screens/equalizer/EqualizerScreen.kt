@@ -32,11 +32,15 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import org.melos.music.R
 import org.melos.music.core.media.EqualizerEngine
 import org.melos.music.core.model.EqualizerConfig
-import org.melos.music.ui.theme.MelosCyan
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,7 +58,7 @@ fun EqualizerScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Audio Equalizer") },
+                title = { Text(stringResource(R.string.player_equalizer)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -64,7 +68,9 @@ fun EqualizerScreen(
                     Switch(
                         checked = config.isEnabled,
                         onCheckedChange = onToggleEnabled,
-                        modifier = Modifier.padding(end = 12.dp)
+                        modifier = Modifier
+                            .padding(end = 12.dp)
+                            .semantics { contentDescription = "Enable Equalizer" }
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -89,11 +95,21 @@ fun EqualizerScreen(
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(presets) { preset ->
+                        val presetLabel = when (preset) {
+                            "Flat" -> stringResource(R.string.preset_flat)
+                            "Bass Boost" -> stringResource(R.string.preset_bass_boost)
+                            "Treble" -> stringResource(R.string.preset_treble)
+                            "Vocal" -> stringResource(R.string.preset_vocal)
+                            "Rock" -> stringResource(R.string.preset_rock)
+                            "Classical" -> stringResource(R.string.preset_classical)
+                            "Jazz" -> stringResource(R.string.preset_jazz)
+                            else -> preset
+                        }
                         FilterChip(
                             selected = config.currentPresetName.equals(preset, ignoreCase = true),
                             onClick = { onSelectPreset(preset) },
                             enabled = config.isEnabled,
-                            label = { Text(preset) }
+                            label = { Text(presetLabel) }
                         )
                     }
                 }
@@ -133,19 +149,21 @@ fun EqualizerScreen(
                                 ) {
                                     Text(freqLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                     Text(
-                                        text = "${if (dbVal >= 0) "+" else ""}${String.format("%.1f", dbVal)} dB",
+                                        text = "${if (dbVal >= 0) "+" else ""}${String.format(Locale.US, "%.1f", dbVal)} dB",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MelosCyan
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                 }
+                                val minGain = band.minGainMilliBels.toFloat()
+                                val maxGain = band.maxGainMilliBels.toFloat().coerceAtLeast(minGain + 100f)
                                 Slider(
-                                    value = band.gainMilliBels.toFloat(),
+                                    value = band.gainMilliBels.toFloat().coerceIn(minGain, maxGain),
                                     onValueChange = { onBandGainChanged(band.index, it.toInt()) },
-                                    valueRange = band.minGainMilliBels.toFloat()..band.maxGainMilliBels.toFloat(),
+                                    valueRange = minGain..maxGain,
                                     enabled = config.isEnabled,
                                     colors = SliderDefaults.colors(
-                                        thumbColor = MelosCyan,
-                                        activeTrackColor = MelosCyan
+                                        thumbColor = MaterialTheme.colorScheme.primary,
+                                        activeTrackColor = MaterialTheme.colorScheme.primary
                                     )
                                 )
                             }
@@ -170,7 +188,7 @@ fun EqualizerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text("Bass Boost")
-                            Text("${config.bassBoostStrength / 10}%", color = MelosCyan)
+                            Text("${config.bassBoostStrength / 10}%", color = MaterialTheme.colorScheme.primary)
                         }
                         Slider(
                             value = config.bassBoostStrength.toFloat(),
@@ -184,7 +202,7 @@ fun EqualizerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text("Surround Virtualizer")
-                            Text("${config.virtualizerStrength / 10}%", color = MelosCyan)
+                            Text("${config.virtualizerStrength / 10}%", color = MaterialTheme.colorScheme.primary)
                         }
                         Slider(
                             value = config.virtualizerStrength.toFloat(),

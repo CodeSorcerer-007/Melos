@@ -10,6 +10,7 @@ import android.graphics.Shader
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,7 +51,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,7 +65,7 @@ import org.melos.music.core.model.WrappedRepeatLevel
 import org.melos.music.core.model.WrappedSummary
 import org.melos.music.core.stats.ListeningStatsRepository
 import org.melos.music.ui.components.EmptyStateView
-import org.melos.music.ui.theme.MelosCyan
+import org.melos.music.ui.theme.MelosPurpleWave
 import org.melos.music.ui.theme.MelosPurpleAcc
 import java.io.File
 import java.io.FileOutputStream
@@ -128,7 +134,7 @@ fun WrappedScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Story progress segments
+            // Story progress segments (48dp accessible hit height around visual 4dp bars)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -137,13 +143,27 @@ fun WrappedScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(
-                                if (idx <= currentCard) MelosCyan else MaterialTheme.colorScheme.surfaceVariant
+                            .heightIn(min = 48.dp)
+                            .clickable(
+                                role = Role.Tab,
+                                onClickLabel = "Go to story card ${idx + 1}",
+                                onClick = { currentCard = idx }
                             )
-                            .clickable { currentCard = idx }
-                    )
+                            .semantics {
+                                contentDescription = "Story slide ${idx + 1} of $totalCards"
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(
+                                    if (idx <= currentCard) MelosPurpleWave else MaterialTheme.colorScheme.surfaceVariant
+                                )
+                        )
+                    }
                 }
             }
 
@@ -153,6 +173,15 @@ fun WrappedScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .pointerInput(totalCards) {
+                        detectTapGestures { offset ->
+                            if (offset.x < size.width * 0.35f) {
+                                if (currentCard > 0) currentCard--
+                            } else {
+                                if (currentCard < totalCards - 1) currentCard++
+                            }
+                        }
+                    }
             ) { index ->
                 WrappedStoryCard(
                     cardIndex = index,
@@ -203,13 +232,13 @@ private fun WrappedStoryCard(
     onShareClick: () -> Unit
 ) {
     val gradientColors = when (cardIndex) {
-        0 -> listOf(Color(0xFF0A1420), Color(0xFF003B4A))
+        0 -> listOf(Color(0xFF0B0714), Color(0xFF28124D))
         1 -> listOf(Color(0xFF10131F), Color(0xFF281845))
-        2 -> listOf(Color(0xFF091A18), Color(0xFF0B3F3B))
+        2 -> listOf(Color(0xFF0D0B1C), Color(0xFF241642))
         3 -> listOf(Color(0xFF14111D), Color(0xFF311B47))
         4 -> listOf(Color(0xFF0B1524), Color(0xFF1A3A5F))
         5 -> listOf(Color(0xFF16131A), Color(0xFF3E2232))
-        else -> listOf(Color(0xFF080D12), Color(0xFF00404D))
+        else -> listOf(Color(0xFF07050E), Color(0xFF2E1459))
     }
 
     Card(
@@ -227,7 +256,7 @@ private fun WrappedStoryCard(
         ) {
             when (cardIndex) {
                 0 -> {
-                    Text("MELOS WRAPPED", style = MaterialTheme.typography.labelLarge, color = MelosCyan)
+                    Text("MELOS WRAPPED", style = MaterialTheme.typography.labelLarge, color = MelosPurpleWave)
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = "${summary.year}",
@@ -244,7 +273,7 @@ private fun WrappedStoryCard(
                 }
 
                 1 -> {
-                    Text("TOTAL LISTENING TIME", style = MaterialTheme.typography.labelLarge, color = MelosCyan)
+                    Text("TOTAL LISTENING TIME", style = MaterialTheme.typography.labelLarge, color = MelosPurpleWave)
                     Spacer(Modifier.height(14.dp))
                     Text(
                         text = "${summary.totalMinutes}",
@@ -255,7 +284,7 @@ private fun WrappedStoryCard(
                     Text(
                         text = "minutes played",
                         style = MaterialTheme.typography.headlineSmall,
-                        color = MelosCyan
+                        color = MelosPurpleWave
                     )
                     Spacer(Modifier.height(14.dp))
                     val hours = summary.totalMinutes / 60
@@ -268,7 +297,7 @@ private fun WrappedStoryCard(
 
                 2 -> {
                     val top = summary.topSongs.firstOrNull()
-                    Text("YOUR #1 TRACK", style = MaterialTheme.typography.labelLarge, color = MelosCyan)
+                    Text("YOUR #1 TRACK", style = MaterialTheme.typography.labelLarge, color = MelosPurpleWave)
                     Spacer(Modifier.height(16.dp))
                     if (top != null) {
                         Text(
@@ -281,7 +310,7 @@ private fun WrappedStoryCard(
                         Text(
                             text = top.artist,
                             style = MaterialTheme.typography.titleMedium,
-                            color = MelosCyan
+                            color = MelosPurpleWave
                         )
                         Spacer(Modifier.height(18.dp))
                         val repeatNote = when (summary.repeatLevel) {
@@ -291,7 +320,7 @@ private fun WrappedStoryCard(
                             WrappedRepeatLevel.SOLO_FAVORITE -> "A standalone favorite on repeat."
                         }
                         Text(
-                            text = "${top.playCount} plays • Top song in ${summary.topSongMonthCount} month(s).\n$repeatNote",
+                            text = "${top.playCount} ${if (top.playCount == 1) "play" else "plays"} • Top song in ${summary.topSongMonthCount} month(s).\n$repeatNote",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.85f)
                         )
@@ -299,7 +328,7 @@ private fun WrappedStoryCard(
                 }
 
                 3 -> {
-                    Text("TOP 5 SONGS", style = MaterialTheme.typography.labelLarge, color = MelosCyan)
+                    Text("TOP 5 SONGS", style = MaterialTheme.typography.labelLarge, color = MelosPurpleWave)
                     Spacer(Modifier.height(16.dp))
                     summary.topSongs.take(5).forEachIndexed { i, song ->
                         Row(
@@ -312,7 +341,7 @@ private fun WrappedStoryCard(
                                 text = "${i + 1}",
                                 fontSize = 22.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (i == 0) MelosCyan else Color.White.copy(alpha = 0.7f),
+                                color = if (i == 0) MelosPurpleWave else Color.White.copy(alpha = 0.7f),
                                 modifier = Modifier.width(34.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
@@ -324,7 +353,7 @@ private fun WrappedStoryCard(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${song.artist} • ${song.playCount} plays",
+                                    text = "${song.artist} • ${song.playCount} ${if (song.playCount == 1) "play" else "plays"}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.7f)
                                 )
@@ -334,7 +363,7 @@ private fun WrappedStoryCard(
                 }
 
                 4 -> {
-                    Text("TOP 5 ARTISTS", style = MaterialTheme.typography.labelLarge, color = MelosCyan)
+                    Text("TOP 5 ARTISTS", style = MaterialTheme.typography.labelLarge, color = MelosPurpleWave)
                     Spacer(Modifier.height(16.dp))
                     summary.topArtists.take(5).forEachIndexed { i, artist ->
                         Row(
@@ -359,7 +388,7 @@ private fun WrappedStoryCard(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${artist.playCount} plays • ${(artist.totalSeconds / 60L)} min",
+                                    text = "${artist.playCount} ${if (artist.playCount == 1) "play" else "plays"} • ${(artist.totalSeconds / 60L)} min",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.7f)
                                 )
@@ -369,7 +398,7 @@ private fun WrappedStoryCard(
                 }
 
                 5 -> {
-                    Text("PEAK LISTENING MONTH", style = MaterialTheme.typography.labelLarge, color = MelosCyan)
+                    Text("PEAK LISTENING MONTH", style = MaterialTheme.typography.labelLarge, color = MelosPurpleWave)
                     Spacer(Modifier.height(14.dp))
                     val peakMonthNum = summary.topMonth ?: 1
                     val monthName = Month.of(peakMonthNum).getDisplayName(TextStyle.FULL, Locale.getDefault())
@@ -385,13 +414,13 @@ private fun WrappedStoryCard(
                         Text(
                             text = "Anthem of the month: ${peakTrack.title} by ${peakTrack.artist}",
                             style = MaterialTheme.typography.titleMedium,
-                            color = MelosCyan
+                            color = MelosPurpleWave
                         )
                     }
                 }
 
                 else -> {
-                    Text("SUMMARY CARD", style = MaterialTheme.typography.labelLarge, color = MelosCyan)
+                    Text("SUMMARY CARD", style = MaterialTheme.typography.labelLarge, color = MelosPurpleWave)
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = "${summary.year} in Review",
@@ -431,15 +460,15 @@ private fun shareWrappedCard(context: Context, summary: WrappedSummary) {
     val bgPaint = Paint().apply {
         shader = LinearGradient(
             0f, 0f, width.toFloat(), height.toFloat(),
-            intArrayOf(0xFF070B10.toInt(), 0xFF08222C.toInt(), 0xFF16132E.toInt()),
+            intArrayOf(0xFF06040A.toInt(), 0xFF160B2E.toInt(), 0xFF28124D.toInt()),
             null,
             Shader.TileMode.CLAMP
         )
     }
     canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
-    val cyanPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF00E5FF.toInt()
+    val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFAC71FB.toInt()
         textSize = 42f
         isFakeBoldText = true
     }
@@ -449,7 +478,7 @@ private fun shareWrappedCard(context: Context, summary: WrappedSummary) {
         isFakeBoldText = true
     }
     val headingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF00E5FF.toInt()
+        color = 0xFFAC71FB.toInt()
         textSize = 36f
         isFakeBoldText = true
     }
@@ -463,7 +492,7 @@ private fun shareWrappedCard(context: Context, summary: WrappedSummary) {
     }
 
     var y = 120f
-    canvas.drawText("MELOS WRAPPED", 80f, y, cyanPaint)
+    canvas.drawText("MELOS WRAPPED", 80f, y, brandPaint)
     y += 105f
     canvas.drawText("${summary.year}", 80f, y, titlePaint)
     y += 70f
@@ -482,7 +511,7 @@ private fun shareWrappedCard(context: Context, summary: WrappedSummary) {
     canvas.drawText("TOP ARTISTS", 80f, y, headingPaint)
     y += 52f
     summary.topArtists.take(5).forEachIndexed { index, artist ->
-        val label = "${index + 1}. ${artist.name.take(34)} (${artist.playCount} plays)"
+        val label = "${index + 1}. ${artist.name.take(34)} (${artist.playCount} ${if (artist.playCount == 1) "play" else "plays"})"
         canvas.drawText(label, 80f, y, bodyPaint)
         y += 52f
     }

@@ -10,8 +10,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.melos.music.core.backup.BackupRestoreManager
 import org.melos.music.core.model.SyncCategory
+import org.melos.music.core.sync.LanHttpWire
 import org.melos.music.core.sync.SyncCrypto
 import org.melos.music.core.sync.SyncMergeEngine
+import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
 
 class SyncAndBackupTest {
 
@@ -124,5 +127,39 @@ class SyncAndBackupTest {
         assertNull(BackupRestoreManager.validateBackupJson("""{"app":"Melos","schemaVersion":99,"tracks":[]}"""))
         assertNull(BackupRestoreManager.validateBackupJson("""{"app":"Melos","schemaVersion":1}"""))
         assertNull(BackupRestoreManager.validateBackupJson("not-json"))
+    }
+
+    @Test
+    fun srp6aPairing_rejectsExpiredSession() {
+        val contextStr = "d1:d2"
+        val expiredSession = SyncCrypto.SrpServerSession.create(contextStr, ttlMs = -1000L)
+        assertTrue(expiredSession.isExpired())
+        val client = SyncCrypto.SrpClientSession.create(expiredSession.challengeJson(), contextStr, expiredSession.pin)
+        val proof = client.proofJson()
+
+        val err = runCatching {
+            expiredSession.verifyClientAndDeriveSecret(proof.getString("publicKey"), proof.getString("verifier"))
+        }.exceptionOrNull()
+        assertNotNull(err)
+        assertTrue(err!!.message!!.contains("expired", ignoreCase = true))
+    }
+
+    @Test
+    fun lanHttpWire_rejectsNegativeOrOversizedContentLengthAndParsesValidPost() {
+        val negativeReq = "POST /sync HTTP/1.1\r\nContent-Length: -5\r\n\r\n".toByteArray(Charsets.US_ASCII)
+        assertNull(LanHttpWire.readHttpRequest(BufferedInputStream(ByteArrayInputStream(negativeReq))))
+
+        val giantReq = "POST /sync HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n{}".toByteArray(Charsets.US_ASCII)
+        assertNull(LanHttpWire.readHttpRequest(BufferedInputStream(ByteArrayInputStream(giantReq))))
+
+        val body = """{"ok":true}"""
+        val validReq = (
+            "POST /pair/start?x=1 HTTP/1.1\r\nContent-Length: ${body.toByteArray().size}\r\n\r\n$body"
+            ).toByteArray(Charsets.UTF_8)
+        val parsed = LanHttpWire.readHttpRequest(BufferedInputStream(ByteArrayInputStream(validReq)))
+        assertNotNull(parsed)
+        assertEquals("POST", parsed!!.first)
+        assertEquals("/pair/start", parsed.second)
+        assertEquals(body, parsed.third)
     }
 }

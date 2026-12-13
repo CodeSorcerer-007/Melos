@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -135,7 +137,7 @@ fun MelosNavGraph(
     var isLyricsLoading by remember { mutableStateOf(false) }
     var lyricsRefreshCounter by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(playbackState.currentTrack?.id, lyricsRefreshCounter) {
+    LaunchedEffect(playbackState.currentTrack?.id, lyricsRefreshCounter, isOfflineMode) {
         val track = playbackState.currentTrack
         if (track == null || track.sourceType == AudioSourceType.INTERNET_RADIO) {
             currentLyrics = null
@@ -144,7 +146,8 @@ fun MelosNavGraph(
             isLyricsLoading = true
             currentLyrics = resolvedContainer.onlineLyricsRepository.getLyricsForTrack(
                 track = track,
-                forceRefresh = lyricsRefreshCounter > 0
+                forceRefresh = lyricsRefreshCounter > 0,
+                allowNetwork = !isOfflineMode
             )
             isLyricsLoading = false
         }
@@ -258,43 +261,45 @@ fun MelosNavGraph(
         setOf("now_playing", "equalizer", "lyrics", "wrapped/{year}")
     }
 
-    val showBottomChrome = currentRoute !in hideBottomControlsRoutes
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompactImeHeight = maxHeight < 500.dp
+        val showBottomChrome = currentRoute !in hideBottomControlsRoutes && !isCompactImeHeight
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            if (showBottomChrome) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    playbackState.currentTrack?.let { currentTrack ->
-                        MelosMiniPlayer(
-                            playbackState = playbackState,
-                            onPlayPause = { resolvedContainer.audioEngine.togglePlayPause() },
-                            onSkipNext = { resolvedContainer.audioEngine.skipToNext() },
-                            onClick = { navController.navigate("now_playing") }
-                        )
-                    }
-                    if (currentRoute in mainTabRoutes) {
-                        MelosBottomNav(
-                            currentRoute = currentRoute,
-                            onNavigate = { route ->
-                                navController.navigate(route) {
-                                    popUpTo(MelosDestination.Home.route) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (showBottomChrome) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        playbackState.currentTrack?.let { currentTrack ->
+                            MelosMiniPlayer(
+                                playbackState = playbackState,
+                                onPlayPause = { resolvedContainer.audioEngine.togglePlayPause() },
+                                onSkipNext = { resolvedContainer.audioEngine.skipToNext() },
+                                onClick = { navController.navigate("now_playing") }
+                            )
+                        }
+                        if (currentRoute in mainTabRoutes) {
+                            MelosBottomNav(
+                                currentRoute = currentRoute,
+                                onNavigate = { route ->
+                                    navController.navigate(route) {
+                                        popUpTo(MelosDestination.Home.route) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            NavHost(
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                NavHost(
                 navController = navController,
                 startDestination = MelosDestination.Home.route
             ) {
@@ -383,6 +388,7 @@ fun MelosNavGraph(
                     RadioScreen(
                         radioStationRepository = resolvedContainer.radioStationRepository,
                         playbackState = playbackState,
+                        isOfflineMode = isOfflineMode,
                         onPlayStation = { station, queue -> playRadioStation(station, queue) }
                     )
                 }
@@ -460,6 +466,7 @@ fun MelosNavGraph(
                     QueueScreen(
                         playbackState = playbackState,
                         onSelectTrack = { track, queue -> resolvedContainer.audioEngine.playTrack(track, queue) },
+                        onMoveItem = { from, to -> resolvedContainer.audioEngine.moveQueueItem(from, to) },
                         onRemoveAt = { resolvedContainer.audioEngine.removeFromQueue(it) },
                         onClearQueue = { resolvedContainer.audioEngine.clearQueueKeepingCurrent() },
                         onToggleFavorite = { track ->
@@ -494,8 +501,7 @@ fun MelosNavGraph(
                     route = "playlist/{playlistId}",
                     arguments = listOf(navArgument("playlistId") { type = NavType.StringType })
                 ) { entry ->
-                    val rawId = entry.arguments?.getString("playlistId").orEmpty()
-                    val playlistId = Uri.decode(rawId)
+                    val playlistId = entry.arguments?.getString("playlistId").orEmpty()
                     PlaylistDetailScreen(
                         playlistId = playlistId,
                         playlistRepository = resolvedContainer.playlistRepository,
@@ -520,8 +526,8 @@ fun MelosNavGraph(
                         }
                     )
                 ) { entry ->
-                    val artistId = Uri.decode(entry.arguments?.getString("artistId").orEmpty())
-                    val artistName = entry.arguments?.getString("name")?.let { Uri.decode(it) }?.takeIf { it.isNotBlank() }
+                    val artistId = entry.arguments?.getString("artistId").orEmpty()
+                    val artistName = entry.arguments?.getString("name")?.takeIf { it.isNotBlank() }
                     ArtistDetailScreen(
                         artistId = artistId,
                         artistNameHint = artistName,
@@ -540,7 +546,7 @@ fun MelosNavGraph(
                     route = "album/{albumId}",
                     arguments = listOf(navArgument("albumId") { type = NavType.StringType })
                 ) { entry ->
-                    val albumId = Uri.decode(entry.arguments?.getString("albumId").orEmpty())
+                    val albumId = entry.arguments?.getString("albumId").orEmpty()
                     AlbumDetailScreen(
                         albumId = albumId,
                         innerTubeClient = resolvedContainer.innerTubeClient,
@@ -596,6 +602,7 @@ fun MelosNavGraph(
                     )
                 }
             }
+        }
         }
     }
 

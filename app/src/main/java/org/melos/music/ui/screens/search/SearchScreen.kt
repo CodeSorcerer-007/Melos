@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,7 +77,6 @@ import org.melos.music.core.online.InnerTubeClient
 import org.melos.music.core.repository.MusicRepository
 import org.melos.music.ui.components.EmptyStateView
 import org.melos.music.ui.components.TrackListItem
-import org.melos.music.ui.theme.MelosCyan
 
 enum class SearchScopeTab(val label: String) {
     SONGS("Songs"),
@@ -257,7 +258,7 @@ fun SearchScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Default.CloudOff, contentDescription = null, tint = MelosCyan)
+                        Icon(Icons.Default.CloudOff, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Text(
                             "Offline Mode is enabled. Online search is paused; showing On Device results under 'On Device'.",
                             style = MaterialTheme.typography.bodySmall
@@ -273,26 +274,29 @@ fun SearchScreen(
                         .padding(vertical = 24.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = MelosCyan)
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             }
 
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 140.dp)
-            ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val imeCompact = maxHeight < 280.dp
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = if (imeCompact) 16.dp else 140.dp)
+                ) {
                 // Live autocomplete suggestions when typing
                 if (suggestions.isNotEmpty() && query.trim() != submittedQuery) {
                     items(suggestions) { sug ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clickable { executeSearch(sug) }
                                 .padding(horizontal = 20.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(Icons.Default.Search, contentDescription = null, tint = MelosCyan, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                             Text(sug, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
@@ -329,15 +333,16 @@ fun SearchScreen(
                                         Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
                                     },
                                     trailingIcon = {
-                                        Icon(
-                                            Icons.Default.Clear,
-                                            contentDescription = "Remove",
-                                            modifier = Modifier
-                                                .size(16.dp)
-                                                .clickable {
-                                                    scope.launch { searchHistoryDao.deleteQuery(item.query) }
-                                                }
-                                        )
+                                        IconButton(
+                                            onClick = { scope.launch { searchHistoryDao.deleteQuery(item.query) } },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Clear,
+                                                contentDescription = "Remove",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                     }
                                 )
                             }
@@ -539,6 +544,7 @@ fun SearchScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

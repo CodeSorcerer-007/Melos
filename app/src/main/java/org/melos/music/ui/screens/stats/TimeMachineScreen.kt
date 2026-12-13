@@ -53,7 +53,6 @@ import org.melos.music.core.online.TrackMetadataFormatter
 import org.melos.music.core.repository.MusicRepository
 import org.melos.music.core.stats.ListeningStatsRepository
 import org.melos.music.ui.components.EmptyStateView
-import org.melos.music.ui.theme.MelosCyan
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
@@ -103,7 +102,7 @@ fun TimeMachineScreen(
             if (hasWrappedData) {
                 item {
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = MelosCyan.copy(alpha = 0.14f)),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                         shape = RoundedCornerShape(18.dp)
                     ) {
                         Column(
@@ -114,7 +113,7 @@ fun TimeMachineScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MelosCyan)
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Text(
                                     text = "$wrappedYear Wrapped",
                                     style = MaterialTheme.typography.titleLarge,
@@ -181,11 +180,11 @@ fun TimeMachineScreen(
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = MelosCyan.copy(alpha = 0.16f)
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                                 ) {
                                     Text(
                                         text = "${month.displayMinutes} min",
-                                        color = MelosCyan,
+                                        color = MaterialTheme.colorScheme.primary,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -225,7 +224,7 @@ private fun StatSongRow(
             text = "#$rank",
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
-            color = if (rank <= 3) MelosCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (rank <= 3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(28.dp)
         )
         Box(
@@ -256,7 +255,7 @@ private fun StatSongRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${stat.artist} • ${stat.playCount} plays",
+                text = "${stat.artist} • ${stat.playCount} ${if (stat.playCount == 1) "play" else "plays"}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -264,7 +263,7 @@ private fun StatSongRow(
             )
         }
         IconButton(onClick = onPlay) {
-            Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = MelosCyan)
+            Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = MaterialTheme.colorScheme.primary)
         }
     }
 }
