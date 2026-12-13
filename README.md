@@ -24,10 +24,10 @@ Melos delivers local lossless/Hi-Res audio playback, online catalog streaming, s
 
 <p align="center">
   <a href="docs/demo/brag.mp4">
-    <img src="docs/demo/brag.jpg" alt="Melos Purple Wave Feature Reel (20s MP4)" width="760" />
+    <img src="docs/demo/brag.gif" alt="Melos Purple Wave Feature Reel (Auto-playing GIF)" width="760" />
   </a>
   <br/>
-  <sub><a href="docs/demo/brag.mp4"><strong>Watch Feature Reel (<code>docs/demo/brag.mp4</code> • 1920×1080 • 20s)</strong></a></sub>
+  <sub>Auto-playing preview &bull; <a href="docs/demo/brag.mp4"><strong>Watch full 1080p MP4 with audio (<code>docs/demo/brag.mp4</code>)</strong></a></sub>
 </p>
 
 ## Real Device Screenshots
