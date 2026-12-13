@@ -7,6 +7,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -24,7 +25,8 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = MelosTextPrimaryDark,
     surfaceVariant = MelosDarkSurfaceVariant,
     onSurfaceVariant = MelosTextSecondaryDark,
-    outline = MelosDarkBorder
+    outline = MelosDarkBorder,
+    surfaceTint = Color.Transparent
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -40,7 +42,8 @@ private val LightColorScheme = lightColorScheme(
     onSurface = MelosTextPrimaryLight,
     surfaceVariant = MelosLightSurfaceVariant,
     onSurfaceVariant = MelosTextSecondaryLight,
-    outline = MelosLightBorder
+    outline = MelosLightBorder,
+    surfaceTint = Color.Transparent
 )
 
 @Composable

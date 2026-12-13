@@ -7,6 +7,7 @@ enum class RepeatMode {
 data class MelosPlaybackState(
     val currentTrack: Track? = null,
     val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,

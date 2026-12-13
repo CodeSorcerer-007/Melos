@@ -18,13 +18,21 @@ class MelosApplication : Application() {
         super.onCreate()
         container = MelosContainer(this)
 
-        // Preload radio stations & curated legal tracks into database, and initialize LAN sync if enabled
         applicationScope.launch {
             container.radioStationRepository.seedCuratedStations()
+            // Remove legacy broken catalog URLs or radio stream entries accidentally stored in tracks table
+            val trackDao = container.database.trackDao()
+            trackDao.clearRadioTrackEntries()
+            trackDao.deleteTrackById("cc_scott_holmes_hot_shot")
+            trackDao.deleteTrackById("cc_jahzzar_take_me_higher")
+            trackDao.deleteTrackById("pd_vivaldi_four_seasons_spring")
+
             val curatedTracks = container.legalCatalogRepository.getPublicDomainClassicalTracks() +
-                    container.legalCatalogRepository.getCreativeCommonsFeaturedTracks()
+                container.legalCatalogRepository.getCreativeCommonsFeaturedTracks()
             container.musicRepository.insertOrUpdateTracks(curatedTracks)
-            // Touch lazy LocalSyncManager so UDP/TCP server auto-starts when enabled in preferences
+
+            // Pre-warm BotGuard + YouTube Music player config in background
+            container.innerTubeClient.prewarm()
             container.localSyncManager.hashCode()
         }
     }

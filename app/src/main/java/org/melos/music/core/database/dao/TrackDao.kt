@@ -74,4 +74,7 @@ interface TrackDao {
 
     @Query("DELETE FROM tracks WHERE sourceType = 'LOCAL_STORAGE'")
     suspend fun clearLocalTracks()
+
+    @Query("DELETE FROM tracks WHERE sourceType = 'INTERNET_RADIO'")
+    suspend fun clearRadioTrackEntries()
 }

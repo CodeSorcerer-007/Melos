@@ -182,7 +182,12 @@ class MelosDownloadManager(
             } else {
                 resolvedUrl = item.downloadUrl
                 requestHeaders = emptyMap()
-                fileExt = if (resolvedUrl.contains(".flac", true)) "flac" else "mp3"
+                fileExt = when {
+                    resolvedUrl.contains(".flac", true) -> "flac"
+                    resolvedUrl.contains(".ogg", true) || resolvedUrl.contains(".oga", true) -> "ogg"
+                    resolvedUrl.contains(".m4a", true) -> "m4a"
+                    else -> "mp3"
+                }
             }
 
             val reqBuilder = Request.Builder().url(resolvedUrl)

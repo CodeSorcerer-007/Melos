@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -28,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -53,19 +55,29 @@ fun MelosMiniPlayer(
             .fillMaxWidth()
             .clickable(onClick = onClick),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        tonalElevation = 6.dp,
+        tonalElevation = 0.dp,
         shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
     ) {
         Column {
-            // Linear thin scrub indicator
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp),
-                color = MelosCyan,
-                trackColor = Color.White.copy(alpha = 0.1f)
-            )
+            // Linear thin scrub / buffering indicator
+            if (playbackState.isBuffering) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp),
+                    color = MelosCyan,
+                    trackColor = Color.White.copy(alpha = 0.1f)
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp),
+                    color = MelosCyan,
+                    trackColor = Color.White.copy(alpha = 0.1f)
+                )
+            }
 
             Row(
                 modifier = Modifier
@@ -85,7 +97,8 @@ fun MelosMiniPlayer(
                         AsyncImage(
                             model = track.artworkUri,
                             contentDescription = track.album,
-                            modifier = Modifier.size(46.dp)
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
                         )
                     } else {
                         WaveformVisualizer(

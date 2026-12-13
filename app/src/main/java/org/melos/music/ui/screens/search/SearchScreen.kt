@@ -46,6 +46,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +85,20 @@ enum class SearchScopeTab(val label: String) {
     LOCAL("On Device")
 }
 
+@Stable
+class SearchUiStateHolder(initialOfflineMode: Boolean = false) {
+    val queryState = mutableStateOf("")
+    val submittedQueryState = mutableStateOf("")
+    val activeTabState = mutableStateOf(if (initialOfflineMode) SearchScopeTab.LOCAL else SearchScopeTab.SONGS)
+    val suggestionsState = mutableStateOf<List<String>>(emptyList())
+    val localTracksState = mutableStateOf<List<Track>>(emptyList())
+    val onlineSongsState = mutableStateOf<List<Track>>(emptyList())
+    val onlineAlbumsState = mutableStateOf<List<OnlineRelease>>(emptyList())
+    val onlineArtistsState = mutableStateOf<List<OnlineArtistSummary>>(emptyList())
+    val onlinePlaylistsState = mutableStateOf<List<OnlinePlaylistSummary>>(emptyList())
+    val isSearchingState = mutableStateOf(false)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
@@ -92,6 +107,7 @@ fun SearchScreen(
     searchHistoryDao: SearchHistoryDao,
     playbackState: MelosPlaybackState,
     isOfflineMode: Boolean,
+    searchState: SearchUiStateHolder = remember { SearchUiStateHolder(isOfflineMode) },
     onTrackClick: (Track, List<Track>) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onPlayNext: (Track) -> Unit,
@@ -105,19 +121,17 @@ fun SearchScreen(
     val scope = rememberCoroutineScope()
     val history by searchHistoryDao.observeRecentQueries(20).collectAsState(initial = emptyList())
 
-    var query by remember { mutableStateOf("") }
-    var submittedQuery by remember { mutableStateOf("") }
-    var activeTab by remember {
-        mutableStateOf(if (isOfflineMode) SearchScopeTab.LOCAL else SearchScopeTab.SONGS)
-    }
+    var query by searchState.queryState
+    var submittedQuery by searchState.submittedQueryState
+    var activeTab by searchState.activeTabState
 
-    var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
-    var localTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
-    var onlineSongs by remember { mutableStateOf<List<Track>>(emptyList()) }
-    var onlineAlbums by remember { mutableStateOf<List<OnlineRelease>>(emptyList()) }
-    var onlineArtists by remember { mutableStateOf<List<OnlineArtistSummary>>(emptyList()) }
-    var onlinePlaylists by remember { mutableStateOf<List<OnlinePlaylistSummary>>(emptyList()) }
-    var isSearching by remember { mutableStateOf(false) }
+    var suggestions by searchState.suggestionsState
+    var localTracks by searchState.localTracksState
+    var onlineSongs by searchState.onlineSongsState
+    var onlineAlbums by searchState.onlineAlbumsState
+    var onlineArtists by searchState.onlineArtistsState
+    var onlinePlaylists by searchState.onlinePlaylistsState
+    var isSearching by searchState.isSearchingState
 
     // Debounced live autocomplete suggestions + instant local search
     LaunchedEffect(query, isOfflineMode) {
@@ -128,6 +142,10 @@ fun SearchScreen(
             return@LaunchedEffect
         }
         localTracks = musicRepository.search(trimmed)
+        if (trimmed == submittedQuery) {
+            suggestions = emptyList()
+            return@LaunchedEffect
+        }
         if (!isOfflineMode) {
             delay(280L)
             suggestions = innerTubeClient.getSearchSuggestions(trimmed)

@@ -37,4 +37,18 @@ class AudioFormatUtilsTest {
         assertThat(AudioFormatUtils.isLossless("audio/mpeg", "mp3")).isFalse()
         assertThat(AudioFormatUtils.isLossless("audio/mp4", "m4a")).isFalse()
     }
+
+    @Test
+    fun normalizeCodecLabel_mapsCommonCodecsAndMimeTypes() {
+        assertThat(AudioFormatUtils.normalizeCodecLabel("mp4a.40.2")).isEqualTo("AAC")
+        assertThat(AudioFormatUtils.normalizeCodecLabel("mp4a.40.5")).isEqualTo("HE-AAC")
+        assertThat(AudioFormatUtils.normalizeCodecLabel("audio/mp4a-latm")).isEqualTo("AAC")
+        assertThat(AudioFormatUtils.normalizeCodecLabel("opus")).isEqualTo("OPUS")
+        assertThat(AudioFormatUtils.normalizeCodecLabel("audio/vorbis")).isEqualTo("VORBIS")
+        assertThat(AudioFormatUtils.normalizeCodecLabel("audio/flac")).isEqualTo("FLAC")
+        assertThat(AudioFormatUtils.normalizeCodecLabel("audio/mpeg")).isEqualTo("MP3")
+        assertThat(AudioFormatUtils.normalizeCodecLabel("Stream")).isEqualTo("Stream")
+        assertThat(AudioFormatUtils.normalizeCodecLabel("LIVE")).isEqualTo("LIVE")
+        assertThat(AudioFormatUtils.normalizeCodecLabel(null)).isEqualTo("AUDIO")
+    }
 }

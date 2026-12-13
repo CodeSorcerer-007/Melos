@@ -3,7 +3,11 @@ package org.melos.music.core.online
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
+import org.melos.music.core.common.AudioFormatUtils
+import org.melos.music.core.model.AudioQuality
 import org.melos.music.core.model.AudioQualityPreference
+import java.net.URLDecoder
+import java.net.URLEncoder
 import org.melos.music.core.model.AudioSourceType
 import org.melos.music.core.model.OnlineArtistProfile
 import org.melos.music.core.model.OnlineArtistSummary
@@ -465,64 +469,161 @@ object InnerTubeJsonParser {
         return tracks
     }
 
+    data class PlayerAudioCandidate(
+        val directUrl: String?,
+        val baseUrl: String,
+        val sp: String,
+        val s: String?,
+        val n: String?,
+        val mimeType: String,
+        val codec: String,
+        val bitrateBps: Int,
+        val sampleRateHz: Int,
+        val contentLengthBytes: Long
+    )
+
+    fun extractPlayerAudioCandidates(
+        root: JSONObject,
+        includeCiphered: Boolean = false
+    ): List<PlayerAudioCandidate> {
+        val status = root.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+        if (!status.equals("OK", ignoreCase = true)) return emptyList()
+
+        val streamingData = root.optJSONObject("streamingData") ?: return emptyList()
+        val rawList = mutableListOf<JSONObject>()
+        streamingData.optJSONArray("adaptiveFormats")?.let { array ->
+            for (i in 0 until array.length()) array.optJSONObject(i)?.let { rawList += it }
+        }
+        streamingData.optJSONArray("formats")?.let { array ->
+            for (i in 0 until array.length()) array.optJSONObject(i)?.let { rawList += it }
+        }
+
+        val parsed = rawList.mapNotNull { fmt ->
+            val mime = fmt.optString("mimeType")
+            val hasDrm = fmt.has("drmFamilies")
+            val isDrc = fmt.optBoolean("isDrc", false)
+            if (hasDrm || isDrc || !mime.startsWith("audio/")) return@mapNotNull null
+
+            val directUrl = fmt.optString("url").takeIf { it.isNotBlank() }
+            val rawCipher = fmt.optString("signatureCipher").ifBlank { fmt.optString("cipher") }
+
+            val baseUrl: String
+            val sp: String
+            val s: String?
+            if (directUrl != null) {
+                baseUrl = directUrl
+                sp = "sig"
+                s = null
+            } else if (includeCiphered && rawCipher.isNotBlank()) {
+                val cipherMap = parseFormEncoded(rawCipher)
+                val extractedUrl = cipherMap["url"].orEmpty()
+                if (extractedUrl.isBlank()) return@mapNotNull null
+                baseUrl = extractedUrl
+                sp = cipherMap["sp"]?.takeIf { it.isNotBlank() } ?: "sig"
+                s = cipherMap["s"]?.takeIf { it.isNotBlank() }
+            } else {
+                return@mapNotNull null
+            }
+
+            val rawCodec = mime.substringAfter("codecs=\"", "").substringBefore("\"").ifBlank {
+                mime.substringAfter("/").substringBefore(";")
+            }
+            val nParam = extractQueryParam(baseUrl, "n")
+            PlayerAudioCandidate(
+                directUrl = directUrl,
+                baseUrl = baseUrl,
+                sp = sp,
+                s = s,
+                n = nParam,
+                mimeType = mime.substringBefore(";"),
+                codec = AudioFormatUtils.normalizeCodecLabel(rawCodec),
+                bitrateBps = fmt.optInt("bitrate", 128000),
+                sampleRateHz = fmt.optString("audioSampleRate").toIntOrNull() ?: 48000,
+                contentLengthBytes = fmt.optString("contentLength").toLongOrNull() ?: -1L
+            )
+        }
+        return parsed
+    }
+
+    fun selectCandidateByQuality(
+        candidates: List<PlayerAudioCandidate>,
+        qualityPreference: AudioQualityPreference
+    ): PlayerAudioCandidate? {
+        if (candidates.isEmpty()) return null
+        val sorted = candidates.sortedBy { it.bitrateBps }
+        return when (qualityPreference) {
+            AudioQualityPreference.LOW -> sorted.first()
+            AudioQualityPreference.MEDIUM -> sorted[sorted.size / 2]
+            AudioQualityPreference.HIGH -> sorted.last()
+        }
+    }
+
     fun parsePlayerAudioStreams(
         root: JSONObject,
         qualityPreference: AudioQualityPreference,
         clientHeaders: Map<String, String>
     ): ResolvedAudioStream? {
-        val status = root.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
-        if (!status.equals("OK", ignoreCase = true)) return null
-
-        val streamingData = root.optJSONObject("streamingData") ?: return null
-        val candidates = mutableListOf<JSONObject>()
-        streamingData.optJSONArray("adaptiveFormats")?.let { array ->
-            for (i in 0 until array.length()) array.optJSONObject(i)?.let { candidates += it }
-        }
-        if (candidates.none { it.optString("mimeType").startsWith("audio/") && it.optString("url").isNotBlank() }) {
-            streamingData.optJSONArray("formats")?.let { array ->
-                for (i in 0 until array.length()) array.optJSONObject(i)?.let { candidates += it }
-            }
-        }
-
-        val audioFormats = candidates.filter { fmt ->
-            val mime = fmt.optString("mimeType")
-            val url = fmt.optString("url")
-            val hasDrm = fmt.has("drmFamilies")
-            val isDrc = fmt.optBoolean("isDrc", false)
-            mime.startsWith("audio/") && url.isNotBlank() && !hasDrm && !isDrc
-        }.ifEmpty {
-            candidates.filter { it.optString("url").isNotBlank() && !it.has("drmFamilies") }
-        }
-
-        if (audioFormats.isEmpty()) return null
-
-        val sortedByBitrate = audioFormats.sortedBy { it.optInt("bitrate", 0) }
-        val selected = when (qualityPreference) {
-            AudioQualityPreference.LOW -> sortedByBitrate.first()
-            AudioQualityPreference.MEDIUM -> sortedByBitrate[sortedByBitrate.size / 2]
-            AudioQualityPreference.HIGH -> sortedByBitrate.last()
-        }
-
-        val streamUrl = selected.getString("url")
-        val mimeType = selected.optString("mimeType", "audio/mp4")
-        val codec = mimeType.substringAfter("codecs=\"", "").substringBefore("\"").ifBlank {
-            mimeType.substringAfter("/").substringBefore(";").uppercase()
-        }
-        val bitrate = selected.optInt("bitrate", 128000)
-        val sampleRate = selected.optString("audioSampleRate").toIntOrNull() ?: 48000
-        val contentLength = selected.optString("contentLength").toLongOrNull() ?: -1L
-        val expiresAtMs = extractExpireTimestampMs(streamUrl)
-
+        val candidates = extractPlayerAudioCandidates(root, includeCiphered = false)
+        val selected = selectCandidateByQuality(candidates, qualityPreference) ?: return null
+        val streamUrl = selected.directUrl ?: return null
         return ResolvedAudioStream(
             url = streamUrl,
-            mimeType = mimeType.substringBefore(";"),
-            bitrateBps = bitrate,
-            sampleRateHz = sampleRate,
-            codec = codec.uppercase(),
-            contentLengthBytes = contentLength,
+            mimeType = selected.mimeType,
+            bitrateBps = selected.bitrateBps,
+            sampleRateHz = selected.sampleRateHz,
+            codec = selected.codec,
+            contentLengthBytes = selected.contentLengthBytes,
             clientHeaders = clientHeaders,
-            expiresAtMs = expiresAtMs
+            expiresAtMs = extractExpireTimestampMs(streamUrl)
         )
+    }
+
+    fun parseFormEncoded(raw: String): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        for (pair in raw.split('&')) {
+            val eqIdx = pair.indexOf('=')
+            if (eqIdx <= 0) continue
+            val key = URLDecoder.decode(pair.substring(0, eqIdx), "UTF-8")
+            val value = URLDecoder.decode(pair.substring(eqIdx + 1), "UTF-8")
+            result[key] = value
+        }
+        return result
+    }
+
+    fun extractQueryParam(url: String, key: String): String? {
+        val query = url.substringAfter('?', "")
+        if (query.isEmpty()) return null
+        for (pair in query.split('&')) {
+            val eqIdx = pair.indexOf('=')
+            val k = if (eqIdx >= 0) URLDecoder.decode(pair.substring(0, eqIdx), "UTF-8") else pair
+            if (k == key && eqIdx >= 0) {
+                return URLDecoder.decode(pair.substring(eqIdx + 1), "UTF-8")
+            }
+        }
+        return null
+    }
+
+    fun upsertQueryParam(url: String, key: String, value: String): String {
+        val qIdx = url.indexOf('?')
+        val encodedKey = URLEncoder.encode(key, "UTF-8")
+        val encodedValue = URLEncoder.encode(value, "UTF-8")
+        if (qIdx == -1) return "$url?$encodedKey=$encodedValue"
+        val base = url.substring(0, qIdx)
+        val rawQuery = url.substring(qIdx + 1)
+        val parts = rawQuery.split('&').filter { it.isNotEmpty() }.toMutableList()
+        var replaced = false
+        for (i in parts.indices) {
+            val pair = parts[i]
+            val eqIdx = pair.indexOf('=')
+            val rawName = if (eqIdx >= 0) pair.substring(0, eqIdx) else pair
+            if (rawName == key || URLDecoder.decode(rawName, "UTF-8") == key) {
+                parts[i] = "$encodedKey=$encodedValue"
+                replaced = true
+                break
+            }
+        }
+        if (!replaced) parts += "$encodedKey=$encodedValue"
+        return "$base?${parts.joinToString("&")}"
     }
 
     fun extractExpireTimestampMs(url: String): Long {
@@ -559,7 +660,12 @@ object InnerTubeJsonParser {
             canDownload = true,
             downloadUrl = "melos://yt/$videoId",
             isLive = isLive,
-            channelId = channelId
+            channelId = channelId,
+            audioQuality = AudioQuality(
+                format = if (isLive) "LIVE" else "Stream",
+                bitrateBps = 0,
+                sampleRateHz = 48000
+            )
         )
     }
 

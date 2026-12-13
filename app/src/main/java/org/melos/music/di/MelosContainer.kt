@@ -13,6 +13,8 @@ import org.melos.music.core.lyrics.OnlineLyricsRepository
 import org.melos.music.core.media.EqualizerEngine
 import org.melos.music.core.media.MelosAudioEngine
 import org.melos.music.core.online.InnerTubeClient
+import org.melos.music.core.online.StreamScriptSolver
+import org.melos.music.core.online.WebViewJsBridge
 import org.melos.music.core.repository.DownloadRepository
 import org.melos.music.core.repository.DownloadRepositoryImpl
 import org.melos.music.core.repository.LegalCatalogRepository
@@ -37,6 +39,19 @@ class MelosContainer(private val context: Context) {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val existingUa = req.header("User-Agent")
+                if (existingUa.isNullOrBlank()) {
+                    chain.proceed(
+                        req.newBuilder()
+                            .header("User-Agent", "MelosMusic/1.0 (https://github.com/CodeSorcerer-007/Melos)")
+                            .build()
+                    )
+                } else {
+                    chain.proceed(req)
+                }
+            }
             .build()
     }
 
@@ -62,7 +77,11 @@ class MelosContainer(private val context: Context) {
         UserPreferencesRepositoryImpl(context)
     }
 
-    val innerTubeClient: InnerTubeClient by lazy { InnerTubeClient(okHttpClient) }
+    val streamScriptSolver: StreamScriptSolver by lazy {
+        WebViewJsBridge(context, okHttpClient)
+    }
+
+    val innerTubeClient: InnerTubeClient by lazy { InnerTubeClient(okHttpClient, streamScriptSolver) }
     val onlineLyricsRepository: OnlineLyricsRepository by lazy {
         OnlineLyricsRepository(lyricsCacheDao, okHttpClient)
     }

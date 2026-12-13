@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.melos.music.MelosApplication
+import org.melos.music.core.common.AudioFormatUtils
 import org.melos.music.core.model.AudioQuality
 import org.melos.music.core.model.AudioSourceType
 import org.melos.music.core.model.Lyrics
@@ -60,6 +63,7 @@ import org.melos.music.ui.screens.playlist.PlaylistDetailScreen
 import org.melos.music.ui.screens.queue.QueueScreen
 import org.melos.music.ui.screens.radio.RadioScreen
 import org.melos.music.ui.screens.search.SearchScreen
+import org.melos.music.ui.screens.search.SearchUiStateHolder
 import org.melos.music.ui.screens.settings.SettingsScreen
 import org.melos.music.ui.screens.stats.TimeMachineScreen
 import org.melos.music.ui.screens.stats.WrappedScreen
@@ -109,6 +113,7 @@ fun MelosNavGraph(
 
     var discoverTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var isDiscoverLoading by remember { mutableStateOf(false) }
+    val searchUiState = remember { SearchUiStateHolder() }
 
     fun refreshDiscover() {
         if (isOfflineMode) return
@@ -200,23 +205,43 @@ fun MelosNavGraph(
         navController.navigate("playlist/${Uri.encode(playlistId)}")
     }
 
-    fun playRadioStation(station: RadioStation) {
-        val radioTrack = Track(
-            id = "radio_${station.id}",
-            title = station.name,
-            artist = station.country.ifBlank { "Live Internet Radio" },
-            album = station.tags.firstOrNull() ?: "Radio",
-            durationMs = 0L,
-            mediaUri = Uri.parse(station.streamUrl),
-            artworkUri = station.faviconUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
-            sourceType = AudioSourceType.INTERNET_RADIO,
-            isLive = true,
-            audioQuality = AudioQuality(
-                format = station.codec,
-                bitrateBps = station.bitrate * 1000
-            )
+    fun RadioStation.toRadioTrack(): Track = Track(
+        id = "radio_$id",
+        title = name,
+        artist = country.ifBlank { "Live Internet Radio" },
+        album = tags.firstOrNull() ?: "Radio",
+        durationMs = 0L,
+        mediaUri = Uri.parse(streamUrl),
+        artworkUri = faviconUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
+        sourceType = AudioSourceType.INTERNET_RADIO,
+        isLive = true,
+        audioQuality = AudioQuality(
+            format = AudioFormatUtils.normalizeCodecLabel(codec),
+            bitrateBps = bitrate * 1000
         )
-        resolvedContainer.audioEngine.playTrack(radioTrack, listOf(radioTrack))
+    )
+
+    fun playRadioStation(station: RadioStation, queueStations: List<RadioStation> = listOf(station)) {
+        val queueTracks = (if (queueStations.isNotEmpty()) queueStations else listOf(station)).map { it.toRadioTrack() }
+        val selected = queueTracks.firstOrNull { it.id == "radio_${station.id}" } ?: station.toRadioTrack()
+        resolvedContainer.audioEngine.playTrack(selected, queueTracks)
+    }
+
+    LaunchedEffect(playbackState.errorMessage, currentRoute) {
+        val errorMsg = playbackState.errorMessage
+        if (!errorMsg.isNullOrBlank() && currentRoute != "now_playing") {
+            val result = snackbarHostState.showSnackbar(
+                message = errorMsg,
+                actionLabel = "Retry",
+                withDismissAction = true,
+                duration = SnackbarDuration.Long
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                resolvedContainer.audioEngine.retryCurrent()
+            } else {
+                resolvedContainer.audioEngine.clearError()
+            }
+        }
     }
 
     val mainTabRoutes = remember {
@@ -319,6 +344,7 @@ fun MelosNavGraph(
                         searchHistoryDao = resolvedContainer.searchHistoryDao,
                         playbackState = playbackState,
                         isOfflineMode = isOfflineMode,
+                        searchState = searchUiState,
                         onTrackClick = { track, queue -> resolvedContainer.audioEngine.playTrack(track, queue) },
                         onToggleFavorite = { track ->
                             val next = !track.isFavorite
@@ -357,7 +383,7 @@ fun MelosNavGraph(
                     RadioScreen(
                         radioStationRepository = resolvedContainer.radioStationRepository,
                         playbackState = playbackState,
-                        onPlayStation = { playRadioStation(it) }
+                        onPlayStation = { station, queue -> playRadioStation(station, queue) }
                     )
                 }
 
@@ -400,6 +426,7 @@ fun MelosNavGraph(
                         onOpenEqualizer = { navController.navigate("equalizer") },
                         onOpenQueue = { navController.navigate("queue") },
                         onOpenArtist = { cid, name -> navigateToArtist(cid, name) },
+                        onRetryPlayback = { resolvedContainer.audioEngine.retryCurrent() },
                         onBack = { navController.popBackStack() }
                     )
                 }

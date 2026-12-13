@@ -25,6 +25,7 @@ class LegalCatalogRepositoryTest {
             assertThat(track.canDownload).isTrue()
             assertThat(track.downloadUrl).isNotNull()
         }
+        assertThat(tracks.any { it.audioQuality.isLossless && it.audioQuality.format == "FLAC" }).isTrue()
     }
 
     @Test

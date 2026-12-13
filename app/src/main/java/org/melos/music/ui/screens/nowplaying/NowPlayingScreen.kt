@@ -1,5 +1,6 @@
 package org.melos.music.ui.screens.nowplaying
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Lyrics
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledIconButton
@@ -71,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import org.melos.music.core.common.AudioFormatUtils
 import org.melos.music.core.common.TimeUtils
 import org.melos.music.core.model.AudioSourceType
 import org.melos.music.core.model.MelosPlaybackState
@@ -103,6 +108,7 @@ fun NowPlayingScreen(
     onOpenEqualizer: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenArtist: (channelId: String, artistName: String) -> Unit,
+    onRetryPlayback: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val track = playbackState.currentTrack
@@ -209,10 +215,14 @@ fun NowPlayingScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val displayFormat = AudioFormatUtils.normalizeCodecLabel(track.audioQuality.format)
                 val qualityText = buildString {
-                    append(track.audioQuality.format)
-                    if (track.audioQuality.bitrateBps > 0) {
+                    append(displayFormat)
+                    if (track.audioQuality.bitrateBps > 0 && !track.isLive) {
                         append(" ${track.audioQuality.bitrateBps / 1000}kbps")
+                    }
+                    if (track.audioQuality.isLossless) {
+                        append(" • Lossless")
                     }
                 }
                 val badgeColor = when {
@@ -231,6 +241,31 @@ fun NowPlayingScreen(
                         color = badgeColor,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
+                }
+
+                if (playbackState.isBuffering) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MelosCyan.copy(alpha = 0.16f)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                strokeWidth = 2.dp,
+                                color = MelosCyan
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Buffering…",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MelosCyan
+                            )
+                        }
+                    }
                 }
 
                 Surface(
@@ -297,6 +332,54 @@ fun NowPlayingScreen(
                         contentDescription = "Favorite",
                         tint = if (track.isFavorite) MelosCyan else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            playbackState.errorMessage?.let { errorMsg ->
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = errorMsg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = onRetryPlayback) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Retry")
+                            }
+                            if (playbackState.queue.size > 1) {
+                                TextButton(onClick = onSkipNext) {
+                                    Text("Next Track")
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -465,6 +548,8 @@ fun NowPlayingScreen(
                     }
                 )
             }
+
+            Spacer(Modifier.height(24.dp))
         }
     }
 

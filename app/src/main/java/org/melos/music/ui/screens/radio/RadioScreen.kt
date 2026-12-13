@@ -66,7 +66,7 @@ import java.util.UUID
 fun RadioScreen(
     radioStationRepository: RadioStationRepository,
     playbackState: MelosPlaybackState,
-    onPlayStation: (RadioStation) -> Unit
+    onPlayStation: (RadioStation, List<RadioStation>) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val stations by radioStationRepository.observeAllStations().collectAsState(initial = emptyList())
@@ -129,7 +129,7 @@ fun RadioScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Filter stations by name, country, or genre...") },
+                placeholder = { Text("Filter stations, country, genre...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -182,7 +182,7 @@ fun RadioScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onPlayStation(station) }
+                                .clickable { onPlayStation(station, filteredStations) }
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),

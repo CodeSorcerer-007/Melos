@@ -30,26 +30,45 @@ class InnerTubeClient(
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val streamScriptSolver: StreamScriptSolver? = null
 ) {
     private data class ClientProfile(
         val name: String,
+        val clientId: String,
         val version: String,
         val userAgent: String,
         val payloadBuilder: (String, String?) -> JSONObject
     )
 
+    private data class WebMusicConfig(
+        val clientVersion: String,
+        val visitorData: String,
+        val playerJsUrl: String,
+        val signatureTimestamp: Int,
+        val playerJsContent: String,
+        val fetchedAtMs: Long
+    ) {
+        fun isFresh(): Boolean = (System.currentTimeMillis() - fetchedAtMs) < 90 * 60 * 1000L
+    }
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val streamCache = ConcurrentHashMap<String, ResolvedAudioStream>()
+    private val lastFailureReasons = ConcurrentHashMap<String, String>()
     @Volatile
     private var cachedVisitorData: String? = null
+    @Volatile
+    private var cachedWebConfig: WebMusicConfig? = null
+
+    private val webRemixClientVersion: String
+        get() = cachedWebConfig?.clientVersion ?: "1.20261208.11.00"
 
     private val webRemixContext: JSONObject
         get() = JSONObject().put(
             "client",
             JSONObject()
                 .put("clientName", "WEB_REMIX")
-                .put("clientVersion", "1.20250922.03.00")
+                .put("clientVersion", webRemixClientVersion)
                 .put("hl", "en")
                 .put("gl", "US")
         )
@@ -59,19 +78,49 @@ class InnerTubeClient(
             "client",
             JSONObject()
                 .put("clientName", "WEB")
-                .put("clientVersion", "2.20260708.00.00")
+                .put("clientVersion", "2.20261210.10.00")
                 .put("hl", "en")
                 .put("gl", "US")
         )
 
     private val streamClientProfiles = listOf(
         ClientProfile(
+            name = "ANDROID_VR",
+            clientId = "28",
+            version = "1.61.48",
+            userAgent = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Oculus Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)"
+        ) { videoId, _ ->
+            JSONObject()
+                .put("videoId", videoId)
+                .put("contentCheckOk", true)
+                .put("racyCheckOk", true)
+                .put(
+                    "context",
+                    JSONObject().put(
+                        "client",
+                        JSONObject()
+                            .put("clientName", "ANDROID_VR")
+                            .put("clientVersion", "1.61.48")
+                            .put("deviceMake", "Oculus")
+                            .put("deviceModel", "Quest 3")
+                            .put("androidSdkVersion", 32)
+                            .put("osName", "Android")
+                            .put("osVersion", "12")
+                            .put("hl", "en")
+                            .put("gl", "US")
+                    )
+                )
+        },
+        ClientProfile(
             name = "VISIONOS",
+            clientId = "101",
             version = "1.02",
             userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
         ) { videoId, _ ->
             JSONObject()
                 .put("videoId", videoId)
+                .put("contentCheckOk", true)
+                .put("racyCheckOk", true)
                 .put(
                     "context",
                     JSONObject().put(
@@ -81,7 +130,6 @@ class InnerTubeClient(
                             .put("clientVersion", "1.02")
                             .put("deviceMake", "Apple")
                             .put("deviceModel", "RealityDevice17,1")
-                            .put("userAgent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15")
                             .put("osName", "visionOS")
                             .put("osVersion", "26.5.23O471")
                             .put("hl", "en")
@@ -91,20 +139,22 @@ class InnerTubeClient(
         },
         ClientProfile(
             name = "ANDROID",
-            version = "21.26.364",
-            userAgent = "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
+            clientId = "3",
+            version = "20.10.38",
+            userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
         ) { videoId, _ ->
             JSONObject()
                 .put("videoId", videoId)
+                .put("contentCheckOk", true)
+                .put("racyCheckOk", true)
                 .put(
                     "context",
                     JSONObject().put(
                         "client",
                         JSONObject()
                             .put("clientName", "ANDROID")
-                            .put("clientVersion", "21.26.364")
+                            .put("clientVersion", "20.10.38")
                             .put("androidSdkVersion", 30)
-                            .put("userAgent", "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip")
                             .put("osName", "Android")
                             .put("osVersion", "11")
                             .put("hl", "en")
@@ -114,15 +164,15 @@ class InnerTubeClient(
         },
         ClientProfile(
             name = "IOS",
-            version = "21.26.4",
-            userAgent = "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+            clientId = "5",
+            version = "20.10.4",
+            userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
         ) { videoId, visitor ->
             val client = JSONObject()
                 .put("clientName", "IOS")
-                .put("clientVersion", "21.26.4")
+                .put("clientVersion", "20.10.4")
                 .put("deviceMake", "Apple")
                 .put("deviceModel", "iPhone16,2")
-                .put("userAgent", "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)")
                 .put("platform", "MOBILE")
                 .put("osName", "IOS")
                 .put("osVersion", "18.3.2.22D82")
@@ -131,29 +181,21 @@ class InnerTubeClient(
             if (!visitor.isNullOrBlank()) client.put("visitorData", visitor)
             JSONObject()
                 .put("videoId", videoId)
+                .put("contentCheckOk", true)
+                .put("racyCheckOk", true)
                 .put("context", JSONObject().put("client", client))
-        },
-        ClientProfile(
-            name = "WEB_EMBEDDED_PLAYER",
-            version = "2.20260708.00.00",
-            userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
-        ) { videoId, _ ->
-            JSONObject()
-                .put("videoId", videoId)
-                .put(
-                    "context",
-                    JSONObject().put(
-                        "client",
-                        JSONObject()
-                            .put("clientName", "WEB_EMBEDDED_PLAYER")
-                            .put("clientVersion", "2.20260708.00.00")
-                            .put("userAgent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)")
-                            .put("hl", "en")
-                            .put("gl", "US")
-                    )
-                )
         }
     )
+
+    suspend fun prewarm() = withContext(Dispatchers.IO) {
+        val solver = streamScriptSolver ?: return@withContext
+        val cfg = getOrFetchWebMusicConfig() ?: return@withContext
+        runCatching {
+            solver.ensureBotGuardReady(cfg.visitorData, cfg.clientVersion, WEB_USER_AGENT)
+        }
+    }
+
+    fun getLastResolveFailureReason(videoId: String): String? = lastFailureReasons[videoId]
 
     suspend fun getSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
@@ -350,7 +392,6 @@ class InnerTubeClient(
             }
             if (related.isNotEmpty()) return@withContext related.take(15)
         }
-        // Fallback curated public chart playlist or music discovery query
         val playlist = getPlaylist("PLgzTt0k8mXzEk586ze4BjvDXR7c-TUSnx", maxPages = 1)
         if (playlist != null && playlist.tracks.isNotEmpty()) {
             return@withContext playlist.tracks.take(20)
@@ -365,16 +406,29 @@ class InnerTubeClient(
         val cacheKey = "${videoId}_${qualityPreference.name}"
         val cached = streamCache[cacheKey]
         if (cached != null && !cached.isExpired() && validateStreamUrl(cached)) {
+            lastFailureReasons.remove(videoId)
             return@withContext cached
         }
         streamCache.remove(cacheKey)
 
+        var lastReason: String? = null
+
+        // 1. Primary path: WEB_REMIX with BotGuard WebPO + yt.solver AST cipher solving
+        resolveViaWebRemix(videoId, qualityPreference)?.let { resolved ->
+            if (validateStreamUrl(resolved)) {
+                streamCache[cacheKey] = resolved
+                lastFailureReasons.remove(videoId)
+                return@withContext resolved
+            }
+        }
+
+        // 2. Guest client fallbacks (validated across both initial and >1MB ranges)
         for (profile in streamClientProfiles) {
             val visitor = if (profile.name == "IOS") fetchVisitorData() else null
             val payload = profile.payloadBuilder(videoId, visitor)
             val headers = mapOf(
                 "User-Agent" to profile.userAgent,
-                "X-Youtube-Client-Name" to profile.name,
+                "X-Youtube-Client-Name" to profile.clientId,
                 "X-Youtube-Client-Version" to profile.version,
                 "Origin" to "https://www.youtube.com"
             )
@@ -384,14 +438,194 @@ class InnerTubeClient(
                 extraHeaders = headers
             ) ?: continue
 
-            val playbackHeaders = mapOf("User-Agent" to profile.userAgent)
+            val status = root.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+            val reason = root.optJSONObject("playabilityStatus")?.optString("reason").orEmpty()
+            if (!status.equals("OK", ignoreCase = true) && reason.isNotBlank()) {
+                lastReason = reason
+            }
+
+            val playbackHeaders = mapOf(
+                "User-Agent" to profile.userAgent,
+                "Origin" to "https://www.youtube.com",
+                "Referer" to "https://www.youtube.com/"
+            )
             val stream = InnerTubeJsonParser.parsePlayerAudioStreams(root, qualityPreference, playbackHeaders)
             if (stream != null && validateStreamUrl(stream)) {
                 streamCache[cacheKey] = stream
+                lastFailureReasons.remove(videoId)
                 return@withContext stream
             }
         }
+
+        if (!lastReason.isNullOrBlank()) {
+            lastFailureReasons[videoId] = lastReason
+        }
         null
+    }
+
+    private suspend fun resolveViaWebRemix(
+        videoId: String,
+        qualityPreference: AudioQualityPreference
+    ): ResolvedAudioStream? {
+        val solver = streamScriptSolver ?: return null
+        val cfg = getOrFetchWebMusicConfig() ?: return null
+        val botGuardOk = solver.ensureBotGuardReady(cfg.visitorData, cfg.clientVersion, WEB_USER_AGENT)
+        val sessionPot = if (botGuardOk) solver.mintPoToken(cfg.visitorData) else null
+        val videoPot = if (botGuardOk) solver.mintPoToken(videoId) else null
+
+        val payload = JSONObject()
+            .put("videoId", videoId)
+            .put("contentCheckOk", true)
+            .put("racyCheckOk", true)
+            .put(
+                "context",
+                JSONObject().put(
+                    "client",
+                    JSONObject()
+                        .put("clientName", "WEB_REMIX")
+                        .put("clientVersion", cfg.clientVersion)
+                        .put("visitorData", cfg.visitorData)
+                        .put("hl", "en")
+                        .put("gl", "US")
+                )
+            )
+            .put(
+                "playbackContext",
+                JSONObject().put(
+                    "contentPlaybackContext",
+                    JSONObject()
+                        .put("signatureTimestamp", cfg.signatureTimestamp)
+                        .put("html5Preference", "HTML5_PREF_WANTS")
+                )
+            )
+        if (!sessionPot.isNullOrBlank()) {
+            payload.put(
+                "serviceIntegrityDimensions",
+                JSONObject().put("poToken", sessionPot)
+            )
+        }
+
+        val root = postJson(
+            "https://music.youtube.com/youtubei/v1/player?prettyPrint=false",
+            payload,
+            extraHeaders = mapOf(
+                "User-Agent" to WEB_USER_AGENT,
+                "Origin" to "https://music.youtube.com",
+                "Referer" to "https://music.youtube.com/",
+                "X-Youtube-Client-Name" to "67",
+                "X-Youtube-Client-Version" to cfg.clientVersion,
+                "X-Goog-Visitor-Id" to cfg.visitorData
+            )
+        ) ?: return null
+
+        val status = root.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+        if (!status.equals("OK", ignoreCase = true)) {
+            root.optJSONObject("playabilityStatus")?.optString("reason")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { lastFailureReasons[videoId] = it }
+            return null
+        }
+
+        val candidates = InnerTubeJsonParser.extractPlayerAudioCandidates(root, includeCiphered = true)
+        val selected = InnerTubeJsonParser.selectCandidateByQuality(candidates, qualityPreference)
+            ?: return null
+
+        var finalUrl = selected.baseUrl
+        val needsSolver = !selected.s.isNullOrBlank() || !selected.n.isNullOrBlank()
+        if (needsSolver) {
+            val solved = solver.decipherStreams(
+                playerJsUrl = cfg.playerJsUrl,
+                playerJsContent = cfg.playerJsContent,
+                sigChallenges = listOfNotNull(selected.s),
+                nChallenges = listOfNotNull(selected.n),
+                userAgent = WEB_USER_AGENT
+            ) ?: return null
+
+            if (!selected.s.isNullOrBlank()) {
+                val solvedSig = solved.sigMap[selected.s] ?: return null
+                finalUrl = InnerTubeJsonParser.upsertQueryParam(finalUrl, selected.sp, solvedSig)
+            }
+            if (!selected.n.isNullOrBlank()) {
+                solved.nMap[selected.n]?.let { solvedN ->
+                    finalUrl = InnerTubeJsonParser.upsertQueryParam(finalUrl, "n", solvedN)
+                }
+            }
+        }
+
+        if (!videoPot.isNullOrBlank()) {
+            finalUrl = InnerTubeJsonParser.upsertQueryParam(finalUrl, "pot", videoPot)
+        }
+
+        val playbackHeaders = mapOf(
+            "User-Agent" to WEB_USER_AGENT,
+            "Origin" to "https://music.youtube.com",
+            "Referer" to "https://music.youtube.com/"
+        )
+
+        return ResolvedAudioStream(
+            url = finalUrl,
+            mimeType = selected.mimeType,
+            bitrateBps = selected.bitrateBps,
+            sampleRateHz = selected.sampleRateHz,
+            codec = selected.codec,
+            contentLengthBytes = selected.contentLengthBytes,
+            clientHeaders = playbackHeaders,
+            expiresAtMs = InnerTubeJsonParser.extractExpireTimestampMs(finalUrl)
+        )
+    }
+
+    private fun getOrFetchWebMusicConfig(): WebMusicConfig? {
+        cachedWebConfig?.takeIf { it.isFresh() }?.let { return it }
+        return runCatching {
+            val pageReq = Request.Builder()
+                .url("https://music.youtube.com/")
+                .header("User-Agent", WEB_USER_AGENT)
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .build()
+            val html = okHttpClient.newCall(pageReq).execute().use { res ->
+                if (!res.isSuccessful) null else res.body?.string()
+            } ?: return@runCatching null
+
+            val clientVersion = Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"""")
+                .find(html)?.groupValues?.getOrNull(1)
+                ?: "1.20261208.11.00"
+            val visitorData = Regex(""""VISITOR_DATA"\s*:\s*"([^"]+)"""")
+                .find(html)?.groupValues?.getOrNull(1)
+                ?: fetchVisitorData()
+                ?: return@runCatching null
+            val rawJsPath = Regex(""""PLAYER_JS_URL"\s*:\s*"([^"]+)"""")
+                .find(html)?.groupValues?.getOrNull(1)
+                ?: Regex(""""jsUrl"\s*:\s*"([^"]+)"""")
+                    .find(html)?.groupValues?.getOrNull(1)
+                ?: return@runCatching null
+            val playerJsUrl = if (rawJsPath.startsWith("http")) rawJsPath else "https://www.youtube.com$rawJsPath"
+
+            val jsReq = Request.Builder()
+                .url(playerJsUrl)
+                .header("User-Agent", WEB_USER_AGENT)
+                .build()
+            val playerJs = okHttpClient.newCall(jsReq).execute().use { res ->
+                if (!res.isSuccessful) null else res.body?.string()
+            } ?: return@runCatching null
+
+            val sts = Regex("""signatureTimestamp\s*[:=]\s*(\d+)""")
+                .find(playerJs)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: 20795
+
+            WebMusicConfig(
+                clientVersion = clientVersion,
+                visitorData = visitorData,
+                playerJsUrl = playerJsUrl,
+                signatureTimestamp = sts,
+                playerJsContent = playerJs,
+                fetchedAtMs = System.currentTimeMillis()
+            ).also {
+                cachedVisitorData = visitorData
+                cachedWebConfig = it
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to load WebMusicConfig: ${err.message}")
+        }.getOrNull()
     }
 
     fun getCachedStreamHeaders(videoId: String): Map<String, String> {
@@ -399,18 +633,35 @@ class InnerTubeClient(
             .firstOrNull { it.key.startsWith("${videoId}_") && !it.value.isExpired() }
             ?.value
             ?.clientHeaders
-            ?: mapOf("User-Agent" to streamClientProfiles.first().userAgent)
+            ?: mapOf(
+                "User-Agent" to WEB_USER_AGENT,
+                "Origin" to "https://music.youtube.com",
+                "Referer" to "https://music.youtube.com/"
+            )
     }
 
     fun invalidateStream(videoId: String) {
         streamCache.keys.removeIf { it.startsWith("${videoId}_") }
     }
 
+    /**
+     * Googlevideo rejects HTTP HEAD with 403 and cuts unauthenticated GVS streams at 1 MB (1,048,576 bytes).
+     * Probing small GET ranges at both byte 0 and past 1 MB ensures full-track playback readiness.
+     */
     private fun validateStreamUrl(stream: ResolvedAudioStream): Boolean {
+        if (!probeRange(stream.url, stream.clientHeaders, "bytes=0-1023")) return false
+        if (stream.contentLengthBytes > 1_100_000L) {
+            return probeRange(stream.url, stream.clientHeaders, "bytes=1048576-1049599")
+        }
+        return true
+    }
+
+    private fun probeRange(url: String, headers: Map<String, String>, range: String): Boolean {
         val reqBuilder = Request.Builder()
-            .url(stream.url)
-            .head()
-        stream.clientHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+            .url(url)
+            .get()
+            .header("Range", range)
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         return runCatching {
             okHttpClient.newCall(reqBuilder.build()).execute().use { res ->
                 res.isSuccessful || res.code == 206
@@ -470,7 +721,7 @@ class InnerTubeClient(
 
     companion object {
         private const val TAG = "InnerTubeClient"
-        private const val WEB_USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"
+        const val WEB_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
     }
 }

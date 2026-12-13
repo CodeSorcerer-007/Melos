@@ -163,4 +163,45 @@ class InnerTubeJsonParserTest {
         val unplayable = JSONObject().put("playabilityStatus", JSONObject().put("status", "UNPLAYABLE"))
         assertNull(InnerTubeJsonParser.parsePlayerAudioStreams(unplayable, AudioQualityPreference.HIGH, headers))
     }
+
+    @Test
+    fun extractPlayerAudioCandidates_handlesSignatureCipherAndQueryUpsert() {
+        val playerRoot = JSONObject()
+            .put("playabilityStatus", JSONObject().put("status", "OK"))
+            .put(
+                "streamingData",
+                JSONObject().put(
+                    "adaptiveFormats",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("mimeType", "audio/mp4; codecs=\"mp4a.40.2\"")
+                            .put("bitrate", 129000)
+                            .put("audioSampleRate", "44100")
+                            .put(
+                                "signatureCipher",
+                                "s=ABC123%3DXYZ&sp=sig&url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%3Fexpire%3D1999999999%26n%3DoldN"
+                            )
+                    )
+                )
+            )
+
+        val directOnly = InnerTubeJsonParser.extractPlayerAudioCandidates(playerRoot, includeCiphered = false)
+        assertEquals(0, directOnly.size)
+
+        val withCiphered = InnerTubeJsonParser.extractPlayerAudioCandidates(playerRoot, includeCiphered = true)
+        assertEquals(1, withCiphered.size)
+        val c = withCiphered[0]
+        assertEquals("AAC", c.codec)
+        assertEquals("sig", c.sp)
+        assertEquals("ABC123=XYZ", c.s)
+        assertEquals("oldN", c.n)
+
+        val updated = InnerTubeJsonParser.upsertQueryParam(
+            InnerTubeJsonParser.upsertQueryParam(c.baseUrl, "n", "newN"),
+            "pot",
+            "webpo123"
+        )
+        assertEquals("newN", InnerTubeJsonParser.extractQueryParam(updated, "n"))
+        assertEquals("webpo123", InnerTubeJsonParser.extractQueryParam(updated, "pot"))
+    }
 }

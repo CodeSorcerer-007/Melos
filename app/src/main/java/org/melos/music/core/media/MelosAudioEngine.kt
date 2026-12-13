@@ -34,6 +34,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.melos.music.core.common.AudioFormatUtils
 import org.melos.music.core.model.AudioQualityPreference
 import org.melos.music.core.model.AudioSourceType
 import org.melos.music.core.model.MelosPlaybackState
@@ -92,7 +93,10 @@ class MelosAudioEngine(
                 val client = innerTubeClient ?: throw IOException("Online streaming client unavailable")
                 val resolved = runBlocking(Dispatchers.IO) {
                     client.resolveStream(videoId, qualityPreference)
-                } ?: throw IOException("Unable to resolve audio stream for $videoId")
+                } ?: throw IOException(
+                    client.getLastResolveFailureReason(videoId)
+                        ?: "Unable to resolve audio stream for $videoId"
+                )
 
                 scope.launch {
                     updateTrackQualityFromStream(videoId, resolved.codec, resolved.bitrateBps, resolved.sampleRateHz)
@@ -199,10 +203,12 @@ class MelosAudioEngine(
     ) {
         val current = _playbackState.value.currentTrack ?: return
         if (current.externalId != videoId) return
+        val normalizedCodec = AudioFormatUtils.normalizeCodecLabel(codec)
+            .takeIf { it != "AUDIO" } ?: current.audioQuality.format
         val updatedQuality = current.audioQuality.copy(
-            format = codec,
-            bitrateBps = bitrateBps,
-            sampleRateHz = sampleRateHz
+            format = normalizedCodec,
+            bitrateBps = if (bitrateBps > 0) bitrateBps else current.audioQuality.bitrateBps,
+            sampleRateHz = if (sampleRateHz > 0) sampleRateHz else current.audioQuality.sampleRateHz
         )
         _playbackState.update { state ->
             state.copy(currentTrack = state.currentTrack?.copy(audioQuality = updatedQuality))
@@ -217,12 +223,14 @@ class MelosAudioEngine(
             C.ENCODING_PCM_32BIT -> 32
             else -> currentTrack.audioQuality.bitDepth
         }
-        val bitrate = if (format.bitrate != Format.NO_VALUE) format.bitrate else currentTrack.audioQuality.bitrateBps
-        val isLossless = (sampleRate >= 44100 && format.sampleMimeType?.contains("flac") == true) || currentTrack.audioQuality.isLossless
+        val detectedCodec = AudioFormatUtils.normalizeCodecLabel(format.codecs ?: format.sampleMimeType)
+            .takeIf { it != "AUDIO" } ?: currentTrack.audioQuality.format
+        val bitrate = if (format.bitrate != Format.NO_VALUE && format.bitrate > 0) format.bitrate else currentTrack.audioQuality.bitrateBps
+        val isLossless = (sampleRate >= 44100 && (format.sampleMimeType?.contains("flac", ignoreCase = true) == true || detectedCodec == "FLAC")) || currentTrack.audioQuality.isLossless
         val isHiRes = sampleRate >= 48000 && bitDepth >= 24
 
         val updatedQuality = currentTrack.audioQuality.copy(
-            format = format.sampleMimeType?.substringAfter('/')?.uppercase() ?: currentTrack.audioQuality.format,
+            format = detectedCodec,
             sampleRateHz = sampleRate,
             bitDepth = bitDepth,
             bitrateBps = bitrate,
@@ -268,6 +276,7 @@ class MelosAudioEngine(
                 queue = currentQueue.toList(),
                 queueIndex = currentIndex,
                 isPlaying = true,
+                isBuffering = true,
                 activeSponsorSegments = emptyList(),
                 lastSkippedSponsorLabel = null,
                 errorMessage = null
@@ -328,6 +337,30 @@ class MelosAudioEngine(
 
     fun togglePlayPause() {
         if (exoPlayer.isPlaying) pause() else play()
+    }
+
+    fun clearError() {
+        _playbackState.update { it.copy(errorMessage = null) }
+    }
+
+    fun retryCurrent() {
+        val current = _playbackState.value.currentTrack ?: return
+        retriedTrackId = null
+        current.externalId?.takeIf { it.isNotBlank() }?.let { innerTubeClient?.invalidateStream(it) }
+        val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val items = if (currentQueue.isNotEmpty()) currentQueue.map { it.toMediaItem() } else listOf(current.toMediaItem())
+        val targetIndex = currentIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        _playbackState.update {
+            it.copy(
+                isPlaying = true,
+                isBuffering = true,
+                errorMessage = null
+            )
+        }
+        exoPlayer.setMediaItems(items, targetIndex, resumePos)
+        exoPlayer.prepare()
+        exoPlayer.play()
+        startProgressTracker()
     }
 
     fun seekTo(positionMs: Long) {
@@ -499,6 +532,7 @@ class MelosAudioEngine(
             Player.STATE_READY -> {
                 _playbackState.update {
                     it.copy(
+                        isBuffering = false,
                         durationMs = exoPlayer.duration.coerceAtLeast(0L),
                         bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L),
                         errorMessage = null
@@ -507,14 +541,24 @@ class MelosAudioEngine(
             }
             Player.STATE_ENDED -> {
                 finishCurrentListeningSession()
-                _playbackState.update { it.copy(isPlaying = false) }
+                _playbackState.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = false
+                    )
+                }
             }
             Player.STATE_BUFFERING -> {
                 _playbackState.update {
-                    it.copy(bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L))
+                    it.copy(
+                        isBuffering = true,
+                        bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                    )
                 }
             }
-            Player.STATE_IDLE -> Unit
+            Player.STATE_IDLE -> {
+                _playbackState.update { it.copy(isBuffering = false) }
+            }
         }
     }
 
@@ -536,14 +580,42 @@ class MelosAudioEngine(
         _playbackState.update {
             it.copy(
                 isPlaying = false,
-                errorMessage = error.localizedMessage ?: "Playback error"
+                isBuffering = false,
+                errorMessage = buildUserFriendlyErrorMessage(error, current)
             )
+        }
+    }
+
+    private fun buildUserFriendlyErrorMessage(error: PlaybackException, track: Track?): String {
+        val causes = generateSequence<Throwable>(error) { it.cause }.toList()
+        val causeMessage = causes.firstNotNullOfOrNull { it.message?.takeIf(String::isNotBlank) }.orEmpty()
+        if (track?.sourceType == AudioSourceType.INTERNET_RADIO) {
+            return "Radio stream is currently offline or unreachable. Try another station."
+        }
+        return when {
+            causeMessage.contains("Age-restricted", ignoreCase = true) ||
+                causeMessage.contains("unavailable", ignoreCase = true) ||
+                causeMessage.contains("private", ignoreCase = true) ||
+                causeMessage.contains("blocked", ignoreCase = true) ||
+                causeMessage.contains("No playable", ignoreCase = true) -> causeMessage
+            causeMessage.contains("403") ->
+                "Stream authorization expired or was denied (HTTP 403). Tap Retry."
+            causeMessage.contains("404") || causeMessage.contains("410") ->
+                "Audio source was not found (HTTP 404). Try another track."
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                causeMessage.contains("UnknownHost", ignoreCase = true) ||
+                causeMessage.contains("ConnectException", ignoreCase = true) ||
+                causeMessage.contains("SocketTimeout", ignoreCase = true) ->
+                "Network connection failed. Check internet and tap Retry."
+            causeMessage.isNotBlank() && !causeMessage.contains("androidx.") -> causeMessage
+            else -> error.localizedMessage ?: "Playback failed. Tap Retry to try again."
         }
     }
 
     private fun onTrackActivated(track: Track) {
         startListeningSession(track)
         loadSponsorSegments(track)
+        if (track.sourceType == AudioSourceType.INTERNET_RADIO) return
         scope.launch(Dispatchers.IO) {
             runCatching {
                 musicRepository?.insertOrUpdateTracks(listOf(track))

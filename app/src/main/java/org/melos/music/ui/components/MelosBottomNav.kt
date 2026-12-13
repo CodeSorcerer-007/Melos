@@ -1,11 +1,14 @@
 package org.melos.music.ui.components
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -40,36 +43,43 @@ fun MelosBottomNav(
         MelosDestination.Settings
     )
 
-    NavigationBar(
-        modifier = modifier,
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 8.dp
-    ) {
-        items.forEach { dest ->
-            val isSelected = currentRoute == dest.route
-            NavigationBarItem(
-                selected = isSelected,
-                onClick = { onNavigate(dest.route) },
-                icon = {
-                    Icon(
-                        imageVector = dest.icon,
-                        contentDescription = dest.title
+    Column(modifier = modifier.fillMaxWidth()) {
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+            thickness = 0.5.dp
+        )
+        NavigationBar(
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp
+        ) {
+            items.forEach { dest ->
+                val isSelected = currentRoute == dest.route
+                NavigationBarItem(
+                    selected = isSelected,
+                    onClick = { onNavigate(dest.route) },
+                    icon = {
+                        Icon(
+                            imageVector = dest.icon,
+                            contentDescription = dest.title
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = dest.title,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MelosCyan,
+                        selectedTextColor = MelosCyan,
+                        indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                },
-                label = {
-                    Text(
-                        text = dest.title,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MelosCyan,
-                    selectedTextColor = MelosCyan,
-                    indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            )
+            }
         }
     }
 }
